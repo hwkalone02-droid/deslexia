@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context Side Panel</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="sidepanel-container">
+    <!-- Header -->
+    <header class="sidepanel-header">
+      <div class="header-logo">
+        <span class="logo-icon">👁️</span>
+        <span class="logo-text">Gaze-to-Context</span>
+      </div>
+      <button class="header-close" id="close-btn">×</button>
+    </header>
+
+    <!-- Status Bar -->
+    <div class="status-bar">
+      <div class="status-item">
+        <span class="status-dot" id="tracking-dot"></span>
+        <span class="status-text" id="tracking-text">Tracking: Off</span>
+      </div>
+      <div class="status-item">
+        <span class="status-value" id="difficulty-value">0%</span>
+        <span class="status-label">Difficulty</span>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="sidepanel-content">
+      <!-- Quick Actions -->
+      <div class="quick-actions">
+        <button class="action-btn primary" id="start-btn">
+          <span class="action-icon">▶️</span>
+          <span class="action-text">Start Tracking</span>
+        </button>
+        <button class="action-btn secondary" id="stop-btn" disabled>
+          <span class="action-icon">⏹️</span>
+          <span class="action-text">Stop</span>
+        </button>
+      </div>
+
+      <!-- Reading Mode -->
+      <div class="section">
+        <h3 class="section-title">Reading Mode</h3>
+        <div class="toggle-row">
+          <span class="toggle-label">Enable Reading Mode</span>
+          <label class="toggle">
+            <input type="checkbox" id="reading-mode-toggle">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- AI Assistance -->
+      <div class="section">
+        <h3 class="section-title">AI Assistance</h3>
+        <div class="toggle-row">
+          <span class="toggle-label">Auto Assist</span>
+          <label class="toggle">
+            <input type="checkbox" id="ai-assist-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Highlight Text</span>
+          <label class="toggle">
+            <input type="checkbox" id="highlight-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Current Metrics -->
+      <div class="section">
+        <h3 class="section-title">Current Session</h3>
+        <div class="metrics-grid">
+          <div class="metric-item">
+            <div class="metric-value" id="metric-wpm">0</div>
+            <div class="metric-label">WPM</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-value" id="metric-words">0</div>
+            <div class="metric-label">Words</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-value" id="metric-time">0:00</div>
+            <div class="metric-label">Time</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-value" id="metric-regressions">0</div>
+            <div class="metric-label">Regressions</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Activity -->
+      <div class="section">
+        <h3 class="section-title">Recent Activity</h3>
+        <div class="activity-list" id="activity-list">
+          <div class="activity-item">
+            <div class="activity-icon">📖</div>
+            <div class="activity-content">
+              <div class="activity-title">Reading Session</div>
+              <div class="activity-desc">320 words at 142 WPM</div>
+            </div>
+            <div class="activity-time">2h ago</div>
+          </div>
+          <div class="activity-item">
+            <div class="activity-icon">🎯</div>
+            <div class="activity-content">
+              <div class="activity-title">Practice Complete</div>
+              <div class="activity-desc">Scored 88% accuracy</div>
+            </div>
+            <div class="activity-time">5h ago</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Links -->
+      <div class="section">
+        <h3 class="section-title">Quick Links</h3>
+        <div class="links-list">
+          <a href="#" class="link-item" id="practice-link">
+            <span class="link-icon">🎯</span>
+            <span class="link-text">Start Practice</span>
+          </a>
+          <a href="#" class="link-item" id="ar-link">
+            <span class="link-icon">🥽</span>
+            <span class="link-text">AR Practice Mode</span>
+          </a>
+          <a href="#" class="link-item" id="dashboard-link">
+            <span class="link-icon">📊</span>
+            <span class="link-text">View Dashboard</span>
+          </a>
+          <a href="#" class="link-item" id="settings-link">
+            <span class="link-icon">⚙️</span>
+            <span class="link-text">Settings</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="sidepanel-footer">
+      <span class="footer-text">v1.0.0</span>
+      <button class="footer-btn" id="calibrate-btn">🎯 Calibrate</button>
+    </footer>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

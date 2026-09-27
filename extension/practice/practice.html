@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context Practice Mode</title>
+  <link rel="stylesheet" href="practice.css">
+</head>
+<body>
+  <div class="practice-container">
+    <!-- Header -->
+    <header class="practice-header">
+      <a href="#" class="back-btn" id="back-btn">← Back to Dashboard</a>
+      <h1 class="practice-title">🎯 Practice Mode</h1>
+      <p class="practice-subtitle">Personalized reading practice based on your weak spots</p>
+    </header>
+
+    <!-- Practice Selection -->
+    <div class="practice-selection" id="practice-selection">
+      <h2>Choose a Practice Passage</h2>
+      <div class="passage-grid" id="passage-grid">
+        <!-- Passages will be loaded here -->
+        <div class="passage-card">
+          <div class="passage-difficulty">Level 6</div>
+          <h3 class="passage-title">The Wonders of the Ocean</h3>
+          <p class="passage-preview">The ocean covers more than 70% of Earth's surface...</p>
+          <div class="passage-meta">
+            <span>📖 150 words</span>
+            <span>🎯 Domain Vocabulary</span>
+          </div>
+          <button class="btn btn-primary start-practice-btn" data-passage="0">Start Practice</button>
+        </div>
+        
+        <div class="passage-card">
+          <div class="passage-difficulty">Level 7</div>
+          <h3 class="passage-title">The Human Brain</h3>
+          <p class="passage-preview">The human brain is an incredibly complex organ...</p>
+          <div class="passage-meta">
+            <span>📖 180 words</span>
+            <span>🎯 Scientific Terms</span>
+          </div>
+          <button class="btn btn-primary start-practice-btn" data-passage="1">Start Practice</button>
+        </div>
+        
+        <div class="passage-card">
+          <div class="passage-difficulty">Level 8</div>
+          <h3 class="passage-title">Climate Change</h3>
+          <p class="passage-preview">Climate change refers to long-term shifts in temperatures...</p>
+          <div class="passage-meta">
+            <span>📖 200 words</span>
+            <span>🎯 Complex Sentences</span>
+          </div>
+          <button class="btn btn-primary start-practice-btn" data-passage="2">Start Practice</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Practice -->
+    <div class="practice-active" id="practice-active" style="display: none;">
+      <!-- Progress Bar -->
+      <div class="progress-container">
+        <div class="progress-bar">
+          <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-text">
+          <span id="progress-words">0</span> / <span id="total-words">0</span> words
+        </div>
+      </div>
+
+      <!-- Reading Area -->
+      <div class="reading-area">
+        <div class="reading-text" id="reading-text">
+          <!-- Words will be rendered here -->
+        </div>
+      </div>
+
+      <!-- Metrics Panel -->
+      <div class="metrics-panel">
+        <div class="metric">
+          <div class="metric-value" id="metric-wpm">0</div>
+          <div class="metric-label">WPM</div>
+        </div>
+        <div class="metric">
+          <div class="metric-value" id="metric-time">0:00</div>
+          <div class="metric-label">Time</div>
+        </div>
+        <div class="metric">
+          <div class="metric-value" id="metric-difficulty">0%</div>
+          <div class="metric-label">Difficulty</div>
+        </div>
+        <div class="metric">
+          <div class="metric-value" id="metric-regressions">0</div>
+          <div class="metric-label">Regressions</div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="practice-controls">
+        <button class="btn btn-secondary" id="pause-btn">⏸️ Pause</button>
+        <button class="btn btn-secondary" id="help-btn">💡 Get Help</button>
+        <button class="btn btn-primary" id="finish-btn">✓ Finish</button>
+      </div>
+    </div>
+
+    <!-- Results Screen -->
+    <div class="practice-results" id="practice-results" style="display: none;">
+      <div class="results-icon">🎉</div>
+      <h2 class="results-title">Practice Complete!</h2>
+      
+      <div class="results-grid">
+        <div class="result-card">
+          <div class="result-value" id="result-wpm">0</div>
+          <div class="result-label">Words Per Minute</div>
+        </div>
+        <div class="result-card">
+          <div class="result-value" id="result-accuracy">0%</div>
+          <div class="result-label">Accuracy</div>
+        </div>
+        <div class="result-card">
+          <div class="result-value" id="result-time">0:00</div>
+          <div class="result-label">Total Time</div>
+        </div>
+        <div class="result-card">
+          <div class="result-value" id="result-improvement">+0%</div>
+          <div class="result-label">Improvement</div>
+        </div>
+      </div>
+
+      <div class="results-insights">
+        <h3>📝 Insights</h3>
+        <p id="results-insight-text">Great job! You're making progress in your reading speed.</p>
+      </div>
+
+      <div class="results-actions">
+        <button class="btn btn-secondary" id="retry-btn">🔄 Try Again</button>
+        <button class="btn btn-primary" id="next-passage-btn">📖 Next Passage</button>
+        <button class="btn btn-secondary" id="dashboard-btn">📊 View Dashboard</button>
+      </div>
+    </div>
+
+    <!-- Help Panel -->
+    <div class="help-panel" id="help-panel" style="display: none;">
+      <div class="help-header">
+        <h3>💡 Reading Assistance</h3>
+        <button class="help-close" id="help-close">×</button>
+      </div>
+      <div class="help-content" id="help-content">
+        <div class="help-section">
+          <h4>Simplified Version</h4>
+          <p id="help-simplification">Loading...</p>
+        </div>
+        <div class="help-section">
+          <h4>Key Terms</h4>
+          <div id="help-terms">Loading...</div>
+        </div>
+        <div class="help-section">
+          <h4>Context Clue</h4>
+          <p id="help-context">Loading...</p>
+        </div>
+        <div class="help-section">
+          <h4>Visual Aid</h4>
+          <p id="help-visual">Loading...</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WebGazer for eye tracking (vendored locally — remote CDN would be
+       blocked by the MV3 extension CSP script-src 'self') -->
+  <script src="../lib/webgazer.js"></script>
+  
+  <script src="practice.js"></script>
+</body>
+</html>

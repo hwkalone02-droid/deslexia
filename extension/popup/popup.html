@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="popup-header">
+      <div class="popup-logo">
+        <span class="popup-icon">👁️</span>
+        <h1 class="popup-title">Gaze-to-Context</h1>
+      </div>
+      <button id="settings-btn" class="popup-settings-btn">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 10C9.10457 10 10 9.10457 10 8C10 6.89543 9.10457 6 8 6C6.89543 6 6 6.89543 6 8C6 9.10457 6.89543 10 8 10Z" fill="currentColor"/>
+          <path d="M13.5 8C13.5 7.72386 13.2761 7.5 13 7.5H11.5C11.3675 7.5 11.2388 7.45368 11.1393 7.37121L10.1556 6.56267C10.1029 6.51976 10.0554 6.47197 10.0143 6.42033L10.5 5C10.5 4.44772 10.0523 4 9.5 4L8.5 4C7.94772 4 7.5 4.44772 7.5 5L8.0 6.42033C7.95863 6.47197 7.91114 6.51976 7.85842 6.56267L6.87473 7.37121C6.77522 7.45368 6.64654 7.5 6.514 7.5H5C4.44772 7.5 4 7.94772 4 8.5V9.5C4 10.0523 4.44772 10.5 5 10.5H6.414C6.54654 10.5 6.67522 10.5463 6.77473 10.6288L7.75842 11.4373C7.81114 11.4802 7.85863 11.528 7.9 11.5797L7.5 13C7.5 13.5523 7.94772 14 8.5 14H9.5C10.0523 14 10.5 13.5523 10.5 13L10.0143 11.5797C10.0554 11.528 10.1029 11.4802 10.1556 11.4373L11.1393 10.6288C11.2388 10.5463 11.3675 10.5 11.5 10.5H13C13.5523 10.5 14 10.0523 14 9.5V8.5C14 7.94772 13.5523 7.5 13 7.5H13.5Z" fill="currentColor"/>
+        </svg>
+      </button>
+    </header>
+
+    <!-- Main Status -->
+    <div id="main-status" class="popup-status">
+      <div class="status-indicator" id="tracking-status">
+        <span class="status-dot"></span>
+        <span class="status-text">Eye Tracking: Off</span>
+      </div>
+      <div class="status-indicator" id="calibration-status">
+        <span class="status-dot"></span>
+        <span class="status-text">Calibration: Not Complete</span>
+      </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="popup-actions">
+      <button id="start-tracking-btn" class="popup-btn primary">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 3C5.23858 3 3 5.23858 3 8C3 10.7614 5.23858 13 8 13C10.7614 13 13 10.7614 13 8C13 5.23858 10.7614 3 8 3ZM4.5 8C4.5 6.067 6.067 4.5 8 4.5C9.933 4.5 11.5 6.067 11.5 8C11.5 9.933 9.933 11.5 8 11.5C6.067 11.5 4.5 9.933 4.5 8Z" fill="currentColor"/>
+          <circle cx="8" cy="8" r="2" fill="currentColor"/>
+        </svg>
+        Start Tracking
+      </button>
+      <button id="stop-tracking-btn" class="popup-btn secondary" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="4" y="4" width="8" height="8" rx="2" fill="currentColor"/>
+        </svg>
+        Stop Tracking
+      </button>
+    </div>
+
+    <!-- Calibration Button -->
+    <div class="popup-section">
+      <button id="calibrate-btn" class="popup-btn outline">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 1L9.5 5H14L10.5 8L12 12L8 9.5L4 12L5.5 8L2 5H6.5L8 1Z" fill="currentColor"/>
+        </svg>
+        Calibrate Eyes
+      </button>
+    </div>
+
+    <!-- Reading Mode Toggle -->
+    <div class="popup-section">
+      <div class="popup-toggle-row">
+        <span class="toggle-label">Reading Mode</span>
+        <label class="popup-toggle">
+          <input type="checkbox" id="reading-mode-toggle">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+      <div class="popup-toggle-row">
+        <span class="toggle-label">AI Assistance</span>
+        <label class="popup-toggle">
+          <input type="checkbox" id="ai-assistance-toggle" checked>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+      <div class="popup-toggle-row">
+        <span class="toggle-label">Text Highlighting</span>
+        <label class="popup-toggle">
+          <input type="checkbox" id="highlight-toggle" checked>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="popup-section">
+      <h3 class="section-title">Today's Progress</h3>
+      <div class="stats-grid">
+        <div class="stat-item">
+          <span class="stat-value" id="stat-wpm">0</span>
+          <span class="stat-label">WPM</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-value" id="stat-words">0</span>
+          <span class="stat-label">Words</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-value" id="stat-difficulty">0%</span>
+          <span class="stat-label">Difficulty</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Practice Mode -->
+    <div class="popup-section">
+      <button id="practice-btn" class="popup-btn accent">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M2 3C2 2.44772 2.44772 2 3 2H13C13.5523 2 14 2.44772 14 3V13C14 13.5523 13.5523 14 13 14H3C2.44772 14 2 13.5523 2 13V3ZM4 4V12H12V4H4ZM6 6H10V8H6V6Z" fill="currentColor"/>
+        </svg>
+        Start Practice Session
+      </button>
+    </div>
+
+    <!-- AR Mode -->
+    <div class="popup-section">
+      <button id="ar-mode-btn" class="popup-btn ar">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 1C4.13401 1 1 4.13401 1 8C1 11.866 4.13401 15 8 15C11.866 15 15 11.866 15 8C15 4.13401 11.866 1 8 1ZM2.5 8C2.5 4.96243 4.96243 2.5 8 2.5C11.0376 2.5 13.5 4.96243 13.5 8C13.5 11.0376 11.0376 13.5 8 13.5C4.96243 13.5 2.5 11.0376 2.5 8Z" fill="currentColor"/>
+          <circle cx="8" cy="8" r="2.5" fill="currentColor"/>
+        </svg>
+        Launch AR Practice
+      </button>
+    </div>
+
+    <!-- Footer -->
+    <footer class="popup-footer">
+      <span class="footer-text">Gaze-to-Context v1.0.0</span>
+      <button id="dashboard-link" class="footer-link">View Dashboard</button>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

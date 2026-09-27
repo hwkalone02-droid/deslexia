@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context Settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="settings-container">
+    <!-- Header -->
+    <header class="settings-header">
+      <a href="#" class="back-btn" id="back-btn">← Back</a>
+      <h1 class="settings-title">Settings</h1>
+      <button class="save-btn" id="save-btn">Save Changes</button>
+    </header>
+
+    <!-- Settings Sections -->
+    <div class="settings-content">
+      <!-- Reading Mode Section -->
+      <section class="settings-section">
+        <h2 class="section-title">📖 Reading Mode</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Font Size</label>
+              <span class="setting-desc">Adjust text size for comfortable reading</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="font-size" min="12" max="28" value="16">
+              <span class="setting-value" id="font-size-value">16px</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Font Family</label>
+              <span class="setting-desc">Choose your preferred reading font</span>
+            </div>
+            <div class="setting-control">
+              <select class="setting-select" id="font-family">
+                <option value="Georgia">Georgia</option>
+                <option value="Times New Roman">Times New Roman</option>
+                <option value="Arial">Arial</option>
+                <option value="Verdana">Verdana</option>
+                <option value="Courier New">Courier New</option>
+                <option value="Comic Sans MS">Comic Sans MS (dyslexia-friendly)</option>
+                <option value="OpenDyslexic">OpenDyslexic (dyslexia-friendly)</option>
+                <option value="Atkinson Hyperlegible">Atkinson Hyperlegible</option>
+                <option value="Lexend">Lexend (reading support)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Line Spacing</label>
+              <span class="setting-desc">Space between lines of text</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="line-spacing" min="1" max="3" step="0.1" value="1.8">
+              <span class="setting-value" id="line-spacing-value">1.8</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Word Spacing</label>
+              <span class="setting-desc">Space between words</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="word-spacing" min="0" max="5" step="0.5" value="2">
+              <span class="setting-value" id="word-spacing-value">2px</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Letter Spacing</label>
+              <span class="setting-desc">Space between characters (eases decoding for dyslexic readers)</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="letter-spacing" min="0" max="5" step="0.5" value="0">
+              <span class="setting-value" id="letter-spacing-value">0px</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Background Color</label>
+              <span class="setting-desc">Choose a comfortable background</span>
+            </div>
+            <div class="setting-control">
+              <div class="color-presets">
+                <button class="color-preset bg-color-preset" data-color="#f5f5dc" style="background: #f5f5dc"></button>
+                <button class="color-preset bg-color-preset" data-color="#ffffff" style="background: #ffffff"></button>
+                <button class="color-preset bg-color-preset" data-color="#fffff0" style="background: #fffff0"></button>
+                <button class="color-preset bg-color-preset" data-color="#f0f8ff" style="background: #f0f8ff"></button>
+                <button class="color-preset bg-color-preset" data-color="#f5f5f5" style="background: #f5f5f5"></button>
+                <button class="color-preset bg-color-preset" data-color="#2d2d2d" style="background: #2d2d2d"></button>
+              </div>
+              <input type="color" class="setting-color" id="bg-color" value="#f5f5dc">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Text Color</label>
+              <span class="setting-desc">Adjust text color for comfortable contrast</span>
+            </div>
+            <div class="setting-control">
+              <div class="color-presets">
+                <button class="color-preset text-color-preset" data-color="#333333" style="background: #333333" title="Soft black"></button>
+                <button class="color-preset text-color-preset" data-color="#000000" style="background: #000000" title="Black"></button>
+                <button class="color-preset text-color-preset" data-color="#0b3d91" style="background: #0b3d91" title="Dark blue"></button>
+                <button class="color-preset text-color-preset" data-color="#3b2f2f" style="background: #3b2f2f" title="Dark brown"></button>
+                <button class="color-preset text-color-preset" data-color="#f5f5f5" style="background: #f5f5f5" title="Light (for dark backgrounds)"></button>
+              </div>
+              <input type="color" class="setting-color" id="text-color" value="#333333">
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Dyslexia-Friendly Preset</label>
+              <span class="setting-desc">One tap: OpenDyslexic font, wider line/word/letter spacing, soft colors</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-secondary" id="dyslexia-preset-btn" type="button">Apply Preset</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI Practice Section -->
+      <section class="settings-section">
+        <h2 class="section-title">🎯 AI Practice</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">AR AI Practice Mode</label>
+              <span class="setting-desc">Camera-based AR drill of the words you struggled with — horizontal, vertical and mirrored text, with surprise words that adapt to your level</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-primary" id="launch-ar-practice" type="button">Launch AR Practice</button>
+            </div>
+          </div>
+          
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Passage Practice</label>
+              <span class="setting-desc">AI-generated reading passages targeting your weak spots</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-secondary" id="launch-passage-practice" type="button">Open Practice</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Eye Tracking Section -->
+      <section class="settings-section">
+        <h2 class="section-title">👁️ Eye Tracking</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Enable Eye Tracking</label>
+              <span class="setting-desc">Turn on eye tracking for reading analysis</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="tracking-enabled" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Sensitivity</label>
+              <span class="setting-desc">Adjust tracking sensitivity</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="sensitivity" min="1" max="10" value="5">
+              <span class="setting-value" id="sensitivity-value">5</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Show Camera Feed</label>
+              <span class="setting-desc">Display camera preview for calibration</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="show-camera">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Auto-Calibrate</label>
+              <span class="setting-desc">Automatically calibrate on page load</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="auto-calibrate">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI Assistance Section -->
+      <section class="settings-section">
+        <h2 class="section-title">🤖 AI Assistance</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Auto Assist</label>
+              <span class="setting-desc">Automatically provide help when struggling</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="auto-assist" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Difficulty Threshold</label>
+              <span class="setting-desc">When to trigger AI assistance (0-100%)</span>
+            </div>
+            <div class="setting-control">
+              <input type="range" class="setting-slider" id="difficulty-threshold" min="50" max="100" value="75">
+              <span class="setting-value" id="difficulty-threshold-value">75%</span>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Highlight Text</label>
+              <span class="setting-desc">Highlight difficult sentences</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="highlight-text" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Show Simplification</label>
+              <span class="setting-desc">Display simplified versions of text</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="show-simplification" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">LLM Provider</label>
+              <span class="setting-desc">Choose AI model for assistance</span>
+            </div>
+            <div class="setting-control">
+              <select class="setting-select" id="llm-provider">
+                <option value="openai">OpenAI (GPT-4)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Account Section -->
+      <section class="settings-section">
+        <h2 class="section-title">👤 Account</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Grade Level</label>
+              <span class="setting-desc">Your current reading level</span>
+            </div>
+            <div class="setting-control">
+              <select class="setting-select" id="grade-level">
+                <option value="5">Grade 5</option>
+                <option value="6">Grade 6</option>
+                <option value="7">Grade 7</option>
+                <option value="8" selected>Grade 8</option>
+                <option value="9">Grade 9</option>
+                <option value="10">Grade 10</option>
+                <option value="11">Grade 11</option>
+                <option value="12">Grade 12</option>
+                <option value="college">College</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Recalibrate Eyes</label>
+              <span class="setting-desc">Reset and recalibrate eye tracking</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-secondary" id="recalibrate-btn">Calibrate</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Privacy Section -->
+      <section class="settings-section">
+        <h2 class="section-title">🔒 Privacy</h2>
+        
+        <div class="setting-group">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Store Data Locally</label>
+              <span class="setting-desc">Keep data on your device only</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="local-storage" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Anonymous Analytics</label>
+              <span class="setting-desc">Help improve the extension (no personal data)</span>
+            </div>
+            <div class="setting-control">
+              <label class="toggle">
+                <input type="checkbox" id="analytics" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Export Data</label>
+              <span class="setting-desc">Download all your reading data</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-secondary" id="export-btn">Export</button>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">Delete All Data</label>
+              <span class="setting-desc">Permanently remove all your data</span>
+            </div>
+            <div class="setting-control">
+              <button class="btn btn-danger" id="delete-btn">Delete</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context Dashboard</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="dashboard-container">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="logo">
+          <span class="logo-icon">👁️</span>
+          <span class="logo-text">Gaze-to-Context</span>
+        </div>
+      </div>
+      
+      <nav class="sidebar-nav">
+        <a href="#overview" class="nav-item active" data-section="overview">
+          <span class="nav-icon">📊</span>
+          <span class="nav-text">Overview</span>
+        </a>
+        <a href="#reading" class="nav-item" data-section="reading">
+          <span class="nav-icon">📖</span>
+          <span class="nav-text">Reading Data</span>
+        </a>
+        <a href="#practice" class="nav-item" data-section="practice">
+          <span class="nav-icon">🎯</span>
+          <span class="nav-text">Practice</span>
+        </a>
+        <a href="#insights" class="nav-item" data-section="insights">
+          <span class="nav-icon">💡</span>
+          <span class="nav-text">Insights</span>
+        </a>
+        <a href="#settings" class="nav-item" data-section="settings">
+          <span class="nav-icon">⚙️</span>
+          <span class="nav-text">Settings</span>
+        </a>
+      </nav>
+      
+      <div class="sidebar-footer">
+        <div class="user-info">
+          <div class="user-avatar">U</div>
+          <div class="user-details">
+            <span class="user-name">User</span>
+            <span class="user-level">Level 8</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Header -->
+      <header class="content-header">
+        <h1 class="page-title">Reading Dashboard</h1>
+        <div class="header-actions">
+          <button class="btn btn-secondary" id="export-btn">
+            📥 Export Data
+          </button>
+          <button class="btn btn-primary" id="start-reading-btn">
+            ▶️ Start Reading
+          </button>
+        </div>
+      </header>
+
+      <!-- Overview Section -->
+      <section id="overview" class="content-section active">
+        <!-- Stats Cards -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-icon">📖</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-total-words">0</div>
+              <div class="stat-label">Total Words Read</div>
+            </div>
+            <div class="stat-trend up">+12%</div>
+          </div>
+          
+          <div class="stat-card">
+            <div class="stat-icon">⚡</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-avg-wpm">0</div>
+              <div class="stat-label">Avg. Words/Min</div>
+            </div>
+            <div class="stat-trend up">+8%</div>
+          </div>
+          
+          <div class="stat-card">
+            <div class="stat-icon">🎯</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-accuracy">0%</div>
+              <div class="stat-label">Reading Accuracy</div>
+            </div>
+            <div class="stat-trend up">+5%</div>
+          </div>
+          
+          <div class="stat-card">
+            <div class="stat-icon">⏱️</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-time">0h</div>
+              <div class="stat-label">Total Practice Time</div>
+            </div>
+            <div class="stat-trend neutral">0%</div>
+          </div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="charts-row">
+          <div class="chart-card">
+            <div class="chart-header">
+              <h3>Reading Speed Trend</h3>
+              <select class="chart-filter" id="wpm-filter">
+                <option value="week">Last 7 Days</option>
+                <option value="month" selected>Last 30 Days</option>
+                <option value="all">All Time</option>
+              </select>
+            </div>
+            <div class="chart-container">
+              <canvas id="wpm-chart"></canvas>
+            </div>
+          </div>
+          
+          <div class="chart-card">
+            <div class="chart-header">
+              <h3>Difficulty Distribution</h3>
+            </div>
+            <div class="chart-container">
+              <canvas id="difficulty-chart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Activity Feed -->
+        <div class="activity-card">
+          <div class="activity-header">
+            <h3>Recent Activity</h3>
+            <a href="#" class="view-all">View All</a>
+          </div>
+          <div class="activity-list" id="activity-list">
+            <div class="activity-item">
+              <div class="activity-icon">📖</div>
+              <div class="activity-content">
+                <div class="activity-title">Reading Session</div>
+                <div class="activity-desc">Read 450 words at 145 WPM</div>
+              </div>
+              <div class="activity-time">2 hours ago</div>
+            </div>
+            <div class="activity-item">
+              <div class="activity-icon">🎯</div>
+              <div class="activity-content">
+                <div class="activity-title">Practice Complete</div>
+                <div class="activity-desc">Scored 85% accuracy</div>
+              </div>
+              <div class="activity-time">5 hours ago</div>
+            </div>
+            <div class="activity-item">
+              <div class="activity-icon">📊</div>
+              <div class="activity-content">
+                <div class="activity-title">Weekly Report</div>
+                <div class="activity-desc">Improved reading speed by 12%</div>
+              </div>
+              <div class="activity-time">1 day ago</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Reading Data Section -->
+      <section id="reading" class="content-section">
+        <div class="section-header">
+          <h2>Reading Data</h2>
+          <div class="section-actions">
+            <button class="btn btn-secondary" id="refresh-data-btn">🔄 Refresh</button>
+          </div>
+        </div>
+
+        <!-- Heatmap -->
+        <div class="chart-card">
+          <div class="chart-header">
+            <h3>Reading Speed Heatmap</h3>
+            <div class="heatmap-legend">
+              <span class="legend-label">Slower</span>
+              <div class="legend-scale"></div>
+              <span class="legend-label">Faster</span>
+            </div>
+          </div>
+          <div class="heatmap-container" id="heatmap-container">
+            <!-- Heatmap will be generated here -->
+          </div>
+        </div>
+
+        <!-- Reading Sessions Table -->
+        <div class="table-card">
+          <div class="table-header">
+            <h3>Reading Sessions</h3>
+            <input type="text" class="search-input" placeholder="Search sessions..." id="session-search">
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Duration</th>
+                  <th>Words</th>
+                  <th>WPM</th>
+                  <th>Difficulty</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sessions-tbody">
+                <!-- Sessions will be loaded here -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Practice Section -->
+      <section id="practice" class="content-section">
+        <div class="section-header">
+          <h2>Practice Mode</h2>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button class="btn btn-primary" id="ar-practice-btn">
+              🕶️ AR AI Practice
+            </button>
+            <button class="btn btn-primary" id="new-practice-btn">
+              ➕ New Practice
+            </button>
+          </div>
+        </div>
+
+        <!-- Practice Stats -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-icon">🎯</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-practice-sessions">0</div>
+              <div class="stat-label">Practice Sessions</div>
+            </div>
+          </div>
+          
+          <div class="stat-card">
+            <div class="stat-icon">📈</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-practice-improvement">0%</div>
+              <div class="stat-label">Improvement</div>
+            </div>
+          </div>
+          
+          <div class="stat-card">
+            <div class="stat-icon">🏆</div>
+            <div class="stat-content">
+              <div class="stat-value" id="stat-practice-streak">0</div>
+              <div class="stat-label">Day Streak</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Weak Spots Analysis -->
+        <div class="chart-card">
+          <div class="chart-header">
+            <h3>Your Weak Spots</h3>
+          </div>
+          <div class="weak-spots-container" id="weak-spots-container">
+            <div class="weak-spot-item">
+              <div class="weak-spot-name">Long Words</div>
+              <div class="weak-spot-bar">
+                <div class="weak-spot-fill" style="width: 65%"></div>
+              </div>
+              <div class="weak-spot-score">65%</div>
+            </div>
+            <div class="weak-spot-item">
+              <div class="weak-spot-name">Complex Sentences</div>
+              <div class="weak-spot-bar">
+                <div class="weak-spot-fill" style="width: 45%"></div>
+              </div>
+              <div class="weak-spot-score">45%</div>
+            </div>
+            <div class="weak-spot-item">
+              <div class="weak-spot-name">Domain Vocabulary</div>
+              <div class="weak-spot-bar">
+                <div class="weak-spot-fill" style="width: 30%"></div>
+              </div>
+              <div class="weak-spot-score">30%</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Practice History -->
+        <div class="table-card">
+          <div class="table-header">
+            <h3>Practice History</h3>
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Passage</th>
+                  <th>Score</th>
+                  <th>WPM</th>
+                  <th>Duration</th>
+                </tr>
+              </thead>
+              <tbody id="practice-tbody">
+                <!-- Practice sessions will be loaded here -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Insights Section -->
+      <section id="insights" class="content-section">
+        <div class="section-header">
+          <h2>AI Insights</h2>
+        </div>
+
+        <!-- AI Recommendations -->
+        <div class="insights-grid">
+          <div class="insight-card">
+            <div class="insight-icon">💡</div>
+            <div class="insight-content">
+              <h4>Key Insight</h4>
+              <p>Your reading speed improves significantly in the morning. Consider scheduling practice sessions before noon.</p>
+            </div>
+          </div>
+          
+          <div class="insight-card">
+            <div class="insight-icon">📊</div>
+            <div class="insight-content">
+              <h4>Progress Update</h4>
+              <p>You've improved your reading speed by 15% over the past month. Keep up the great work!</p>
+            </div>
+          </div>
+          
+          <div class="insight-card">
+            <div class="insight-icon">🎯</div>
+            <div class="insight-content">
+              <h4>Focus Area</h4>
+              <p>Scientific vocabulary appears to be your biggest challenge. Try practicing with science articles.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Improvement Chart -->
+        <div class="chart-card">
+          <div class="chart-header">
+            <h3>Improvement Over Time</h3>
+          </div>
+          <div class="chart-container">
+            <canvas id="improvement-chart"></canvas>
+          </div>
+        </div>
+
+        <!-- Comparison Chart -->
+        <div class="chart-card">
+          <div class="chart-header">
+            <h3>Web vs AR Performance</h3>
+          </div>
+          <div class="chart-container">
+            <canvas id="comparison-chart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings Section -->
+      <section id="settings" class="content-section">
+        <div class="section-header">
+          <h2>Settings</h2>
+        </div>
+
+        <div class="settings-container">
+          <!-- Reading Mode Settings -->
+          <div class="settings-card">
+            <h3>Reading Mode</h3>
+            <div class="setting-item">
+              <label class="setting-label">Font Size</label>
+              <input type="range" class="setting-slider" id="font-size-slider" min="12" max="24" value="16">
+              <span class="setting-value" id="font-size-value">16px</span>
+            </div>
+            <div class="setting-item">
+              <label class="setting-label">Line Spacing</label>
+              <input type="range" class="setting-slider" id="line-spacing-slider" min="1" max="3" step="0.1" value="1.5">
+              <span class="setting-value" id="line-spacing-value">1.5</span>
+            </div>
+            <div class="setting-item">
+              <label class="setting-label">Background Color</label>
+              <input type="color" class="setting-color" id="bg-color-picker" value="#f5f5dc">
+            </div>
+          </div>
+
+          <!-- Eye Tracking Settings -->
+          <div class="settings-card">
+            <h3>Eye Tracking</h3>
+            <div class="setting-item">
+              <label class="setting-label">Enable Tracking</label>
+              <label class="toggle">
+                <input type="checkbox" id="tracking-toggle" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <label class="setting-label">Sensitivity</label>
+              <input type="range" class="setting-slider" id="sensitivity-slider" min="1" max="10" value="5">
+              <span class="setting-value" id="sensitivity-value">5</span>
+            </div>
+          </div>
+
+          <!-- AI Settings -->
+          <div class="settings-card">
+            <h3>AI Assistance</h3>
+            <div class="setting-item">
+              <label class="setting-label">Auto Assist</label>
+              <label class="toggle">
+                <input type="checkbox" id="auto-assist-toggle" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <label class="setting-label">Difficulty Threshold</label>
+              <input type="range" class="setting-slider" id="threshold-slider" min="50" max="100" value="75">
+              <span class="setting-value" id="threshold-value">75%</span>
+            </div>
+          </div>
+
+          <!-- Privacy Settings -->
+          <div class="settings-card">
+            <h3>Privacy</h3>
+            <div class="setting-item">
+              <label class="setting-label">Store Data Locally</label>
+              <label class="toggle">
+                <input type="checkbox" id="local-storage-toggle" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <label class="setting-label">Anonymous Analytics</label>
+              <label class="toggle">
+                <input type="checkbox" id="analytics-toggle" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Account Settings -->
+          <div class="settings-card">
+            <h3>Account</h3>
+            <div class="setting-item">
+              <label class="setting-label">Grade Level</label>
+              <select class="setting-select" id="grade-level-select">
+                <option value="5">Grade 5</option>
+                <option value="6">Grade 6</option>
+                <option value="7">Grade 7</option>
+                <option value="8" selected>Grade 8</option>
+                <option value="9">Grade 9</option>
+                <option value="10">Grade 10</option>
+                <option value="11">Grade 11</option>
+                <option value="12">Grade 12</option>
+                <option value="college">College</option>
+              </select>
+            </div>
+            <div class="setting-item">
+              <button class="btn btn-secondary" id="calibrate-btn">
+                🎯 Recalibrate Eyes
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button class="btn btn-secondary" id="reset-settings-btn">
+              Reset to Defaults
+            </button>
+            <button class="btn btn-primary" id="save-settings-btn">
+              Save Settings
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

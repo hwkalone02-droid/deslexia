@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context AR AI Practice</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --hud-bg: rgba(13, 18, 32, 0.72);
+      --hud-border: rgba(255, 255, 255, 0.14);
+      --accent: #667eea;
+      --accent-2: #764ba2;
+      --success: #4caf50;
+      --warn: #ffc107;
+      --danger: #f44336;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0b1020;
+      color: #fff;
+    }
+
+    /* ---- Camera passthrough (the AR "frame") ---- */
+    #ar-camera {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* mirror self-view */
+      z-index: 0;
+      background: #0b1020;
+    }
+
+    #ar-fallback-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(1200px 700px at 20% 20%, rgba(102, 126, 234, 0.35), transparent 60%),
+        radial-gradient(1000px 700px at 80% 75%, rgba(118, 75, 162, 0.35), transparent 60%),
+        linear-gradient(160deg, #0b1020 0%, #131a33 100%);
+      display: none;
+    }
+
+    body.no-camera #ar-camera { display: none; }
+    body.no-camera #ar-fallback-bg { display: block; }
+
+    /* subtle darkening so HUD text stays readable over the camera */
+    #ar-vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(5, 8, 18, 0.55) 0%, rgba(5, 8, 18, 0.15) 30%, rgba(5, 8, 18, 0.15) 65%, rgba(5, 8, 18, 0.65) 100%);
+    }
+
+    #ar-container {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ---- Loading ---- */
+    .ar-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: #0b1020;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      transition: opacity 0.4s ease;
+    }
+    .ar-loading.hide { opacity: 0; pointer-events: none; }
+    .ar-loading-spinner {
+      width: 54px;
+      height: 54px;
+      border: 4px solid rgba(255, 255, 255, 0.15);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: ar-spin 0.9s linear infinite;
+    }
+    .ar-loading-text {
+      font-size: 15px;
+      letter-spacing: 0.4px;
+      color: rgba(255, 255, 255, 0.85);
+    }
+    @keyframes ar-spin { to { transform: rotate(360deg); } }
+
+    /* ---- Top bar ---- */
+    .ar-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+    }
+    .ar-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(8px);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+    }
+    .ar-status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warn);
+      box-shadow: 0 0 8px currentColor;
+    }
+    .ar-status-dot.on { background: var(--success); }
+
+    .ar-level-pill {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border: 1px solid var(--hud-border);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .ar-level-pill .ar-level-name {
+      font-weight: 500;
+      opacity: 0.9;
+      margin-left: 6px;
+    }
+
+    .ar-controls { display: flex; gap: 8px; }
+    .ar-btn {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      color: #fff;
+      backdrop-filter: blur(8px);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.2s ease, transform 0.1s ease;
+    }
+    .ar-btn:hover { background: rgba(102, 126, 234, 0.35); }
+    .ar-btn:active { transform: scale(0.97); }
+    .ar-btn.exit:hover { background: rgba(244, 67, 54, 0.45); }
+
+    /* ---- XR hint (visible while a WebXR session is live) ---- */
+    .ar-xr-hint {
+      display: none;
+      margin: 0 auto;
+      width: fit-content;
+      max-width: calc(100% - 32px);
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(8px);
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      color: #dfe4ff;
+      text-align: center;
+    }
+    body.xr-active .ar-xr-hint.ready { display: block; }
+
+    /* In immersive WebXR the word lives in 3D space — hide the DOM stage
+       and camera passthrough; the HUD stays visible via dom-overlay. */
+    body.xr-active .ar-stage { visibility: hidden; }
+    body.xr-active #ar-camera,
+    body.xr-active #ar-fallback-bg,
+    body.xr-active #ar-vignette { display: none; }
+
+    /* ---- Stage: holographic frame with the word ---- */
+    .ar-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      min-height: 0;
+    }
+
+    .ar-frame {
+      position: relative;
+      width: min(760px, 92vw);
+      min-height: 320px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 46px 34px;
+      background: rgba(8, 12, 26, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 22px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45), inset 0 0 40px rgba(102, 126, 234, 0.08);
+      overflow: hidden;
+    }
+
+    /* glowing corner brackets */
+    .ar-corner {
+      position: absolute;
+      width: 42px;
+      height: 42px;
+      border: 3px solid var(--accent);
+      filter: drop-shadow(0 0 6px rgba(102, 126, 234, 0.8));
+    }
+    .ar-corner.tl { top: 12px; left: 12px; border-right: none; border-bottom: none; border-radius: 12px 0 0 0; }
+    .ar-corner.tr { top: 12px; right: 12px; border-left: none; border-bottom: none; border-radius: 0 12px 0 0; }
+    .ar-corner.bl { bottom: 12px; left: 12px; border-right: none; border-top: none; border-radius: 0 0 0 12px; }
+    .ar-corner.br { bottom: 12px; right: 12px; border-left: none; border-top: none; border-radius: 0 0 12px 0; }
+
+    .ar-chip-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .ar-chip {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(102, 126, 234, 0.25);
+      border: 1px solid rgba(102, 126, 234, 0.55);
+      color: #dfe4ff;
+    }
+    .ar-chip.surprise {
+      background: rgba(255, 213, 79, 0.2);
+      border-color: rgba(255, 213, 79, 0.7);
+      color: #ffe082;
+      animation: ar-pop 0.5s ease;
+    }
+    @keyframes ar-pop {
+      0% { transform: scale(0.6); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* the word itself */
+    .ar-word {
+      font-weight: 700;
+      line-height: 1.15;
+      text-align: center;
+      letter-spacing: 2px;
+      word-break: break-word;
+      transition: transform 0.35s ease, color 0.35s ease, font-size 0.25s ease;
+      text-shadow: 0 4px 22px rgba(0, 0, 0, 0.65);
+      user-select: none;
+      cursor: default;
+      padding: 8px 14px;
+      border-radius: 12px;
+      min-height: 1.2em;
+    }
+    .ar-word.read-ok {
+      box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.85), 0 0 26px rgba(76, 175, 80, 0.5);
+    }
+    .ar-word.read-struggle {
+      box-shadow: 0 0 0 3px rgba(255, 193, 7, 0.85), 0 0 26px rgba(255, 193, 7, 0.5);
+    }
+
+    .ar-hint {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.75);
+      min-height: 18px;
+      text-align: center;
+    }
+
+    /* Read status (dwell bar + hint) lives in the bottom HUD so it stays
+       visible in both overlay mode and immersive WebXR (dom-overlay). */
+    .ar-read-status {
+      flex: 1 1 220px;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* dwell progress ring-bar */
+    .ar-dwell {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+    .ar-dwell-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.12s linear;
+    }
+
+    /* ---- Toast ---- */
+    .ar-toast {
+      position: fixed;
+      top: 86px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-12px);
+      z-index: 30;
+      background: rgba(13, 18, 32, 0.92);
+      border: 1px solid var(--hud-border);
+      border-radius: 12px;
+      padding: 10px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      backdrop-filter: blur(8px);
+    }
+    .ar-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .ar-toast.up { border-color: var(--success); color: #b9f6ca; }
+    .ar-toast.down { border-color: var(--warn); color: #ffe082; }
+
+    /* ---- Paused overlay ---- */
+    .ar-paused {
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      background: rgba(5, 8, 18, 0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      backdrop-filter: blur(4px);
+    }
+    .ar-paused.show { display: flex; }
+
+    /* ---- Bottom HUD ---- */
+    .ar-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 12px 18px 16px;
+    }
+
+    .ar-progress {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(8px);
+      border-radius: 14px;
+      padding: 10px 16px;
+      min-width: 210px;
+    }
+    .ar-progress-text {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.85);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .ar-progress-bar {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+    .ar-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      border-radius: 999px;
+      transition: width 0.3s ease;
+    }
+
+    .ar-metrics {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .ar-metric {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(8px);
+      border-radius: 14px;
+      padding: 8px 16px;
+      text-align: center;
+      min-width: 92px;
+    }
+    .ar-metric-value {
+      font-size: 20px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .ar-metric-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: rgba(255, 255, 255, 0.65);
+      margin-top: 2px;
+    }
+
+    .ar-actions { display: flex; gap: 10px; }
+    .ar-action {
+      border: none;
+      border-radius: 12px;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease, filter 0.2s ease;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+    }
+    .ar-action.secondary {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(8px);
+    }
+    .ar-action:hover { filter: brightness(1.12); }
+    .ar-action:active { transform: scale(0.97); }
+
+    /* ---- Completion ---- */
+    .ar-completion {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(5, 8, 18, 0.92);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 24px;
+      backdrop-filter: blur(6px);
+      text-align: center;
+    }
+    .ar-completion.show { display: flex; }
+    .ar-completion-title { font-size: 30px; font-weight: 800; }
+    .ar-completion-stats {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .ar-completion-stat {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--hud-border);
+      border-radius: 16px;
+      padding: 16px 22px;
+      min-width: 130px;
+    }
+    .ar-completion-stat-value { font-size: 26px; font-weight: 800; color: #a8c0ff; }
+    .ar-completion-stat-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: rgba(255, 255, 255, 0.65);
+      margin-top: 4px;
+    }
+    .ar-completion-note {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.7);
+      max-width: 460px;
+    }
+    .ar-completion-btn {
+      border: none;
+      border-radius: 12px;
+      padding: 13px 26px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+    }
+    .ar-completion-btn.secondary {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid var(--hud-border);
+      margin-top: 10px;
+    }
+
+    @media (max-width: 720px) {
+      .ar-bottom { justify-content: center; }
+      .ar-frame { min-height: 250px; padding: 38px 18px; }
+      .ar-read-status { flex-basis: 100%; order: -1; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Camera passthrough = the AR frame the words live on -->
+  <video id="ar-camera" autoplay playsinline muted></video>
+  <div id="ar-fallback-bg"></div>
+  <div id="ar-vignette"></div>
+
+  <div id="ar-container">
+    <!-- Loading Screen -->
+    <div class="ar-loading" id="ar-loading">
+      <div class="ar-loading-spinner"></div>
+      <div class="ar-loading-text" id="ar-loading-text">Preparing your AI practice…</div>
+    </div>
+
+    <!-- Top bar -->
+    <header class="ar-topbar">
+      <div class="ar-status">
+        <span class="ar-status-dot" id="ar-cam-dot"></span>
+        <span id="ar-cam-label">Starting camera…</span>
+      </div>
+      <div class="ar-level-pill">
+        Level <span id="ar-level">1</span><span class="ar-level-name" id="ar-level-name">Clear</span>
+      </div>
+      <div class="ar-controls">
+        <button class="ar-btn" id="ar-xr-btn" title="Enter WebXR AR/VR">🕶️ XR</button>
+        <button class="ar-btn" id="ar-sound-btn">🔊 Sound</button>
+        <button class="ar-btn" id="ar-pause-btn">⏸️ Pause</button>
+        <button class="ar-btn exit" id="ar-exit-btn">✕ Exit</button>
+      </div>
+    </header>
+
+    <!-- XR placement hint (only shown during a WebXR session) -->
+    <div class="ar-xr-hint" id="ar-xr-hint"></div>
+
+    <!-- Stage: camera-passthrough fallback word frame -->
+    <main class="ar-stage">
+      <div class="ar-frame" id="ar-frame">
+        <span class="ar-corner tl"></span>
+        <span class="ar-corner tr"></span>
+        <span class="ar-corner bl"></span>
+        <span class="ar-corner br"></span>
+
+        <div class="ar-chip-row">
+          <span class="ar-chip" id="ar-orientation-chip">Horizontal</span>
+          <span class="ar-chip surprise" id="ar-surprise-badge" style="display: none;">✨ Surprise Word</span>
+        </div>
+
+        <div class="ar-word" id="ar-word">…</div>
+      </div>
+    </main>
+
+    <!-- Toasts -->
+    <div class="ar-toast" id="ar-toast"></div>
+    <div class="ar-paused" id="ar-paused-overlay">⏸️ PAUSED</div>
+
+    <!-- Bottom HUD -->
+    <footer class="ar-bottom">
+      <div class="ar-progress">
+        <div class="ar-progress-text">
+          <span>Words <span id="ar-progress-words">0</span> / <span id="ar-total-words">0</span></span>
+          <span id="ar-source-tag">AI words</span>
+        </div>
+        <div class="ar-progress-bar"><div class="ar-progress-fill" id="ar-progress-fill"></div></div>
+      </div>
+
+      <div class="ar-metrics">
+        <div class="ar-metric">
+          <div class="ar-metric-value" id="ar-accuracy">—</div>
+          <div class="ar-metric-label">Accuracy</div>
+        </div>
+        <div class="ar-metric">
+          <div class="ar-metric-value" id="ar-difficulty">0%</div>
+          <div class="ar-metric-label">Difficulty</div>
+        </div>
+        <div class="ar-metric">
+          <div class="ar-metric-value" id="ar-streak">0</div>
+          <div class="ar-metric-label">Streak</div>
+        </div>
+        <div class="ar-metric">
+          <div class="ar-metric-value" id="ar-metric-time">0:00</div>
+          <div class="ar-metric-label">Time</div>
+        </div>
+      </div>
+
+      <div class="ar-read-status">
+        <div class="ar-dwell"><div class="ar-dwell-fill" id="ar-dwell-fill"></div></div>
+        <div class="ar-hint" id="ar-word-hint">Look at the word to read it</div>
+      </div>
+
+      <div class="ar-actions">
+        <button class="ar-action secondary" id="ar-skip-btn">Skip</button>
+        <button class="ar-action" id="ar-next-btn">Read it! ➜</button>
+      </div>
+    </footer>
+
+    <!-- Completion Screen (real, measured stats) -->
+    <div class="ar-completion" id="ar-completion">
+      <div class="ar-completion-title">🎉 Drill Complete!</div>
+      <div class="ar-completion-stats">
+        <div class="ar-completion-stat">
+          <div class="ar-completion-stat-value" id="completion-words">0</div>
+          <div class="ar-completion-stat-label">Words Read</div>
+        </div>
+        <div class="ar-completion-stat">
+          <div class="ar-completion-stat-value" id="completion-accuracy">0%</div>
+          <div class="ar-completion-stat-label">Accuracy</div>
+        </div>
+        <div class="ar-completion-stat">
+          <div class="ar-completion-stat-value" id="completion-improvement">0%</div>
+          <div class="ar-completion-stat-label">Speed Improvement</div>
+        </div>
+        <div class="ar-completion-stat">
+          <div class="ar-completion-stat-value" id="completion-level">1</div>
+          <div class="ar-completion-stat-label">Level Reached</div>
+        </div>
+      </div>
+      <div class="ar-completion-note" id="completion-note"></div>
+      <button class="ar-completion-btn" id="completion-continue">Continue Practice</button>
+      <button class="ar-completion-btn secondary" id="completion-exit">Exit to Dashboard</button>
+    </div>
+  </div>
+
+  <!-- WebGazer for eye tracking (vendored locally — remote CDN would be
+       blocked by the MV3 extension CSP script-src 'self') -->
+  <script src="../lib/webgazer.js"></script>
+
+  <!-- Shared practice engine (weak words, presentations, adaptive levels) -->
+  <script src="../src/shared/practice-engine.js"></script>
+
+  <!-- True WebXR AR renderer (surface-anchored words, custom WebGL) -->
+  <script src="xr-ar.js"></script>
+
+  <!-- Main AR Script -->
+  <script src="ar-script.js"></script>
+</body>
+</html>

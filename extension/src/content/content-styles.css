@@ -1,0 +1,463 @@
+/* Gaze-to-Context Content Styles */
+
+/* Base overlay styles */
+.gaze-context-overlay {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 999999;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  animation: gaze-context-slide-in 0.3s ease-out;
+}
+
+@keyframes gaze-context-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.gaze-context-panel {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+  width: 380px;
+  max-height: 500px;
+  overflow: hidden;
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.gaze-context-panel:hover {
+  box-shadow: 0 12px 40px rgba(0,0,0,0.2);
+}
+
+/* Header styles */
+.gaze-context-header {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gaze-context-icon {
+  font-size: 20px;
+  animation: gaze-context-pulse 2s infinite;
+}
+
+@keyframes gaze-context-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.gaze-context-title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.gaze-context-close {
+  background: none;
+  border: none;
+  color: white;
+  font-size: 24px;
+  cursor: pointer;
+  padding: 0 4px;
+  opacity: 0.8;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.gaze-context-close:hover {
+  opacity: 1;
+  transform: scale(1.1);
+}
+
+/* Content styles */
+.gaze-context-content {
+  padding: 20px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #333;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.gaze-context-content::-webkit-scrollbar {
+  width: 6px;
+}
+
+.gaze-context-content::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
+}
+
+.gaze-context-content::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+  border-radius: 3px;
+}
+
+.gaze-context-content::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
+}
+
+/* Section styles */
+.gaze-context-section {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #eee;
+  animation: gaze-context-fade-in 0.4s ease-out;
+}
+
+@keyframes gaze-context-fade-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.gaze-context-section:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.gaze-context-section-title {
+  font-weight: 600;
+  color: #667eea;
+  margin-bottom: 8px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Loading state */
+.gaze-context-loading {
+  text-align: center;
+  color: #999;
+  padding: 40px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.gaze-context-spinner {
+  width: 24px;
+  height: 24px;
+  border: 3px solid #f3f3f3;
+  border-top: 3px solid #667eea;
+  border-radius: 50%;
+  animation: gaze-context-spin 1s linear infinite;
+}
+
+@keyframes gaze-context-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Highlight styles */
+.gaze-context-highlight {
+  background: linear-gradient(120deg, #ffeaa7 0%, #ffeaa7 100%);
+  padding: 2px 4px;
+  border-radius: 3px;
+  transition: background 0.3s ease;
+  position: relative;
+}
+
+.gaze-context-highlight::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #fdcb6e;
+  transform: scaleX(0);
+  transition: transform 0.3s ease;
+}
+
+.gaze-context-highlight:hover {
+  background: linear-gradient(120deg, #fdcb6e 0%, #fdcb6e 100%);
+}
+
+.gaze-context-highlight:hover::after {
+  transform: scaleX(1);
+}
+
+/* Difficulty indicator styles */
+.gaze-context-difficulty-indicator {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.gaze-context-difficulty-low {
+  background: #d4edda;
+  color: #155724;
+}
+
+.gaze-context-difficulty-medium {
+  background: #fff3cd;
+  color: #856404;
+}
+
+.gaze-context-difficulty-high {
+  background: #f8d7da;
+  color: #721c24;
+  animation: gaze-context-pulse 1s infinite;
+}
+
+/* Term styles */
+.gaze-context-term {
+  background: #f0f0f0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 13px;
+}
+
+/* Visual suggestion styles */
+.gaze-context-visual {
+  background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+  padding: 12px;
+  border-radius: 8px;
+  font-style: italic;
+  margin-top: 8px;
+  position: relative;
+  overflow: hidden;
+}
+
+.gaze-context-visual::before {
+  content: '💡';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 16px;
+}
+
+/* Difficulty indicator (bottom right) */
+#gaze-context-indicator {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 8px 16px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-family: sans-serif;
+  z-index: 999998;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+}
+
+#gaze-context-indicator.visible {
+  opacity: 0.9;
+}
+
+#gaze-context-indicator:hover {
+  opacity: 1;
+}
+
+/* Reading mode adjustments */
+body.gaze-context-reading-mode {
+  transition: all 0.3s ease;
+}
+
+body.gaze-context-reading-mode img {
+  opacity: 0.3;
+  transition: opacity 0.3s ease;
+}
+
+body.gaze-context-reading-mode img:hover {
+  opacity: 1;
+}
+
+body.gaze-context-reading-mode video {
+  opacity: 0.3;
+  transition: opacity 0.3s ease;
+}
+
+body.gaze-context-reading-mode video:hover {
+  opacity: 1;
+}
+
+/* Practice mode styles */
+.gaze-context-practice-container {
+  max-width: 800px;
+  margin: 40px auto;
+  padding: 40px;
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+}
+
+.gaze-context-practice-header {
+  text-align: center;
+  margin-bottom: 32px;
+}
+
+.gaze-context-practice-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #333;
+  margin-bottom: 8px;
+}
+
+.gaze-context-practice-subtitle {
+  color: #666;
+  font-size: 14px;
+}
+
+.gaze-context-practice-text {
+  font-size: 18px;
+  line-height: 2;
+  color: #333;
+  padding: 24px;
+  background: #f8f9fa;
+  border-radius: 12px;
+  margin-bottom: 24px;
+}
+
+.gaze-context-practice-text .word {
+  display: inline-block;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 0.2s ease;
+}
+
+.gaze-context-practice-text .word:hover {
+  background: #e9ecef;
+}
+
+.gaze-context-practice-text .word.difficult {
+  background: #fff3cd;
+  border-bottom: 2px solid #ffc107;
+}
+
+.gaze-context-practice-controls {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.gaze-context-practice-btn {
+  padding: 12px 24px;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.gaze-context-practice-btn.primary {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.gaze-context-practice-btn.primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+}
+
+.gaze-context-practice-btn.secondary {
+  background: #f1f3f5;
+  color: #495057;
+}
+
+.gaze-context-practice-btn.secondary:hover {
+  background: #e9ecef;
+}
+
+/* AR mode styles */
+.gaze-context-ar-container {
+  width: 100%;
+  height: 100vh;
+  position: relative;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+}
+
+.gaze-context-ar-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.95);
+  padding: 40px;
+  border-radius: 16px;
+  box-shadow: 0 16px 64px rgba(0,0,0,0.3);
+  max-width: 600px;
+  width: 90%;
+}
+
+.gaze-context-ar-text {
+  font-size: 20px;
+  line-height: 2;
+  color: #333;
+}
+
+.gaze-context-ar-overlay {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  background: rgba(0, 0, 0, 0.7);
+  color: white;
+  padding: 12px 20px;
+  border-radius: 8px;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gaze-context-ar-status {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4caf50;
+  animation: gaze-context-pulse 1s infinite;
+}
+
+/* Responsive adjustments */
+@media (max-width: 480px) {
+  .gaze-context-overlay {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+  }
+  
+  .gaze-context-panel {
+    width: 100%;
+  }
+  
+  .gaze-context-content {
+    padding: 16px;
+  }
+  
+  .gaze-context-practice-container {
+    margin: 20px;
+    padding: 20px;
+  }
+}
+
+/* Print styles */
+@media print {
+  .gaze-context-overlay,
+  #gaze-context-indicator {
+    display: none !important;
+  }
+  
+  body.gaze-context-reading-mode {
+    background: white !important;
+    color: black !important;
+  }
+}
