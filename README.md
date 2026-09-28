@@ -16,23 +16,27 @@ Gaze-to-Context is an innovative browser extension that analyzes micro-behaviors
 ## 📁 Project Structure
 
 ```
-gaze-to-context/
-├── extension/                    # Chrome Extension
+dislex_free/
+├── extension/                    # Chrome Extension (Manifest V3)
 │   ├── manifest.json            # Extension manifest
+│   ├── lib/                     # Vendored WebGazer eye tracking
 │   ├── src/
 │   │   ├── background/          # Service worker
-│   │   └── content/             # Content scripts
+│   │   ├── content/             # Content scripts
+│   │   └── shared/              # Shared practice engine (weak words, levels)
 │   ├── popup/                   # Extension popup
 │   ├── sidepanel/               # Side panel UI
 │   ├── dashboard/               # Progress dashboard
-│   ├── settings/                # Settings page│   ├── practice/                # Practice mode
-    │   └── ar/                      # AR practice mode (WebXR + overlay fallback)
+│   ├── settings/                # Settings page
+│   ├── practice/                # Passage practice mode
+│   └── ar/                      # AR practice mode (WebXR + overlay fallback)
 ├── backend/                     # Flask Backend
 │   ├── app.py                   # Main Flask app
 │   ├── algorithm_engine.py      # Difficulty detection
 │   ├── kalman_filter.py         # Gaze smoothing
 │   ├── llm_service.py           # AI integration
-│   └── data_manager.py          # Data storage
+│   ├── data_manager.py          # Data storage
+│   └── requirements.txt         # Python dependencies
 └── README.md
 ```
 
@@ -40,8 +44,9 @@ gaze-to-context/
 
 ### Prerequisites
 
-- Google Chrome 96+
-- Python 3.8+
+- Google Chrome 114+ (the side panel API requires it; declared via
+  `minimum_chrome_version` in the manifest)
+- Python 3.9 – 3.14 (the backend dependencies install on any of these)
 - Node.js (optional, for development)
 
 ### Backend Setup
@@ -58,12 +63,24 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
 # Copy and configure environment variables
-cp .env.example .env
-# Edit .env with your API keys
+cp .env.example .env   # Windows cmd: copy .env.example .env
+# Edit .env with your API keys — optional: without keys the backend
+# serves built-in mock AI responses, so the demo works either way
 
-# Start the server
+# Start the server (leave it running — the extension calls it on every feature)
 python app.py
 ```
+
+Verify it is up:
+
+```bash
+curl http://localhost:5000/api/health   # → {"status": "healthy", ...}
+```
+
+> **Important:** the extension hardcodes `http://localhost:5000`
+> (`service-worker.js`, `practice-engine.js`, `dashboard.js`, `practice.js`).
+> Keep the backend running while using the extension, and keep `PORT=5000`
+> in `.env` — changing the port breaks the extension silently.
 
 ### Extension Setup
 
@@ -73,12 +90,16 @@ python app.py
 4. Select the `extension/` folder
 5. The extension icon will appear in your toolbar
 
+After changing extension code, press the reload (⟳) button on the extension
+card, then reload any open pages.
+
 ### First Use
 
-1. Click the extension icon and complete calibration
-2. Browse any webpage - the extension will start tracking
-3. When you struggle, AI assistance appears automatically
-4. Check your progress in the dashboard
+1. Start the backend (`python app.py`) and load the extension
+2. Click the extension icon and complete calibration (allow camera access)
+3. Browse any webpage - the extension will start tracking
+4. When you struggle, AI assistance appears automatically
+5. Check your progress in the dashboard
 
 ### Testing the WebXR AR path on desktop
 
@@ -103,26 +124,30 @@ hit-testing and world-anchored words. Eye tracking runs from the vendored
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | Backend server port | 5000 |
+| `FLASK_DEBUG` | Flask debug mode | true |
+| `LLM_PROVIDER` | Preferred LLM provider (`openai` or `anthropic`) | `openai` |
 | `OPENAI_API_KEY` | OpenAI API key for GPT-4 | - |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude | - |
 | `USE_FIRESTORE` | Enable Firebase Firestore | false |
+| `FIREBASE_CREDENTIALS` | Path to Firebase credentials JSON | - |
 
 ### Extension Settings
 
-Access settings via the extension popup or dashboard:
+Access settings via the extension popup or side panel:
 
-- **Reading Mode**: Font size, spacing, colors
-- **Eye Tracking**: Sensitivity, auto-calibrate
-- **AI Assistance**: Threshold, auto-assist
-- **Privacy**: Local storage, analytics
+- **Reading Mode**: Font size, family, line/word/letter spacing, colors, dyslexia-friendly preset
+- **AI Practice**: AR AI practice launcher, passage practice
+- **Eye Tracking**: Enable, sensitivity, camera preview, auto-calibrate
+- **AI Assistance**: Auto-assist, difficulty threshold, LLM provider
+- **Account**: Grade level, recalibrate eyes
+- **Privacy**: Local storage, anonymous analytics, export/delete data
 
 ## 🧠 How It Works
 
 ### 1. Calibration Phase
 When you first use the extension, it calibrates to your unique reading patterns:
-- You read a standardized 500-word text
-- System computes your Personal Baseline Fixation Duration (PBFD)
-- Establishes your Zone of Proximal Development (ZPD)
+- Click "Calibrate Eyes" in the popup, side panel, dashboard, or settings page
+- The backend computes your Personal Baseline Fixation Duration (PBFD), regression rate and reading speed from your gaze data
 
 ### 2. Real-Time Detection
 During reading, the algorithm runs every 2 seconds:
@@ -203,6 +228,7 @@ class KalmanFilterGaze:
         self.Q = np.eye(4) * 0.01  # Process noise
         self.R = np.eye(2) * 0.5   # Measurement noise
         self.P = np.eye(4) * 1.0   # Error covariance
+        self.I = np.eye(4)        # Identity
     
     def predict(self, dt=1/60):
         self.F = np.array([[1,0,dt,0], [0,1,0,dt], [0,0,1,0], [0,0,0,1]])
@@ -216,7 +242,9 @@ class KalmanFilterGaze:
         S = self.H @ self.P @ self.H.T + self.R   # Innovation covariance
         K = self.P @ self.H.T @ np.linalg.inv(S)  # Kalman gain
         self.x = self.x + K @ y                    # Update state
-        self.P = (self.I - K @ self.H) @ self.P    # Update covariance
+        # Joseph form for numerical stability
+        I_KH = self.I - K @ self.H
+        self.P = I_KH @ self.P @ I_KH.T + K @ self.R @ K.T
         return self.x[:2]
 ```
 
@@ -313,9 +341,9 @@ for i in range(1, len(gaze_data)):
 | **PBRS** | `words_read / time_minutes` | Your normal WPM |
 
 **Zone of Proximal Development (ZPD):**
-```
-Comfort zone = baseline ± 1.5 × standard_deviation
-```
+A comfort-zone band of `baseline ± 1.5 × standard_deviation` is defined by
+`ZPD_MULTIPLIER = 1.5` in `algorithm_engine.py` (declared, not yet applied
+in scoring).
 
 **Why needed:** A 5th grader and a college student have completely different "normal" reading patterns. Population averages would be wrong for most users.
 
@@ -341,8 +369,8 @@ def calculate_baseline(self, gaze_data):
         'pbr': regression_rate,                     # Personal Baseline Regressions
         'pbrs': wpm,                               # Personal Baseline Reading Speed
         'pbfd_std': np.std(fixation_durations),    # For Z-score calculation
-        'pbr_std': 0.05,                           # Default std for regressions
-        'pbrs_std': 30                             # Default std for speed
+        'pbr_std': 0.1,                            # Default std for regressions
+        'pbrs_std': 20                             # Default std for speed
     }
 ```
 
@@ -458,13 +486,21 @@ The user paused for {fixation_time}ms on this text:
 They regressed (re-read) this section {regression_count} times.
 This is {deviation_percentage}% slower than their normal pace.
 
-Task: Provide assistance in this EXACT format:
-1. Simplification: Rewrite the sentence at {user_grade+1} reading level
-2. Key Term Definition: Define up to 2 complex terms
-3. Context Clue: Offer one hint about meaning from surrounding text
-4. Visual Suggestion: Describe a mental image to help remember this concept
+Task: Provide assistance in this EXACT JSON format:
+{
+    "simplification": "Rewrite the sentence at grade level {user_grade+1} reading level",
+    "terms": [
+        {"word": "complex_word_1", "definition": "simple_definition_1"},
+        {"word": "complex_word_2", "definition": "simple_definition_2"}
+    ],
+    "contextClue": "One hint about meaning from surrounding text",
+    "visualSuggestion": "Describe a mental image to help remember this concept"
+}
 
-Response must be under 100 words total (to avoid overwhelming reader).
+Rules:
+- Response must be under 100 words total (to avoid overwhelming reader)
+- Only include terms that are genuinely complex
+- Return ONLY the JSON, no other text
 ```
 
 ---
@@ -484,12 +520,12 @@ Score 90-100: Full AI intervention overlay
 
 **Implementation:**
 ```javascript
-if (difficultyScore > CONFIG.DIFFICULTY_INTERVENTION) {  // 90
+if (state.difficultyScore > CONFIG.DIFFICULTY_INTERVENTION) {  // 90
     triggerIntervention();        // Full AI assistance
-} else if (difficultyScore > CONFIG.DIFFICULTY_CONFUSION) {  // 75
-    highlightDifficultText();    // Visual highlighting
-} else if (difficultyScore > CONFIG.DIFFICULTY_HIGH) {  // 60
-    showSubtleIndicator();       // Corner indicator
+} else if (state.difficultyScore > CONFIG.DIFFICULTY_CONFUSION) {  // 75
+    highlightDifficultText();     // Visual highlighting
+} else if (state.difficultyScore > CONFIG.DIFFICULTY_HIGH) {  // 60
+    showSubtleIndicator();        // Corner indicator
 }
 ```
 
@@ -503,16 +539,13 @@ if (difficultyScore > CONFIG.DIFFICULTY_INTERVENTION) {  // 90
 
 **Algorithm:**
 ```
-1. Analyze 30 days of reading data
-2. Identify top 3 difficulty triggers:
-   - Word length > 8 characters
-   - Passive voice sentences
-   - Domain-specific vocabulary
-3. Generate 3 passages via LLM:
-   - Passage 1: Contains 15 of user's difficult words
-   - Passage 2: High sentence complexity
-   - Passage 3: Mixed difficulty with comprehension questions
-4. Each passage includes 5 multiple-choice questions
+1. App.py derives weak-spot categories from the user's session history
+   (analyze_weak_spots)
+2. _build_practice_prompt() asks the LLM for 3 passages, each with:
+   - A 3-paragraph passage (150-200 words)
+   - 5 comprehension questions with answers
+   - Difficulty rating (1-10) and the focus area it targets
+3. _parse_practice_response() parses the JSON response
 ```
 
 ---
@@ -564,8 +597,16 @@ def analyze_weak_spots(self, user_data):
         if session.get('domainVocabDifficulty', 0) > 0.5:
             weak_spots.append('domain_vocabulary')
     
-    return list(set(weak_spots)) if weak_spots else ['word_length', 'sentence_complexity']
+    # Default weak spots if none detected
+    if not weak_spots:
+        weak_spots = ['word_length', 'sentence_complexity', 'domain_vocabulary']
+    
+    return list(set(weak_spots))
 ```
+
+**Note:** the practice/drill API endpoints call a simplified variant of
+`analyze_weak_spots()` in `algorithm_engine.py`, which only flags
+`high_difficulty` sessions and defaults to `['word_length', 'sentence_complexity']`.
 
 ---
 
@@ -622,17 +663,12 @@ def _calculate_improvement(self, sessions):
    element = document.elementFromPoint(x, y)
 
 2. Check if element contains text
-   if (element.textContent) → extract word
+   if (element.textContent) → extract word (first-word heuristic via getWordAtPosition)
 
 3. Track word changes
    if (newWord !== currentWord) {
        wordsRead++
        currentWord = newWord
-   }
-
-4. Detect regressions
-   if (newWordIndex < lastWordIndex) {
-       regressionCount++
    }
 ```
 
@@ -646,34 +682,47 @@ def _calculate_improvement(self, sessions):
 
 **Algorithm:**
 ```
-1. Find current word position in text
-2. Search backward for sentence boundary (. ! ?)
-3. Search forward for sentence boundary (. ! ?)
-4. Extract complete sentence
+1. Check the current word and the active selection range
+2. Walk up to the containing element
+3. Locate the word in the element text (indexOf)
+4. Expand to the previous "." and the next "." boundaries
+5. Return the sentence substring
 ```
 
 **Implementation:**
 ```javascript
-function getCurrentSentence(text, wordIndex) {
-    // Search backward for sentence start
-    let sentenceStart = wordIndex;
-    for (let i = wordIndex; i >= 0; i--) {
-        if (text[i].match(/[.!?]$/)) {
-            sentenceStart = i + 1;
-            break;
+function getCurrentSentence() {
+    if (!state.currentWord) return null;
+
+    const selection = window.getSelection();
+    if (selection.rangeCount === 0) return null;
+
+    const range = selection.getRangeAt(0);
+    let node = range.startContainer;
+
+    // Find the parent element
+    while (node && node.nodeType !== Node.ELEMENT_NODE) {
+        node = node.parentNode;
+    }
+
+    if (node && node.textContent) {
+        const text = node.textContent;
+        const wordIndex = text.indexOf(state.currentWord);
+
+        if (wordIndex !== -1) {
+            const before = text.substring(0, wordIndex);
+            const after = text.substring(wordIndex);
+
+            const sentenceStart = before.lastIndexOf('.') + 1;
+            const sentenceEnd = after.indexOf('.') + 1;
+
+            if (sentenceEnd > 0) {
+                return text.substring(sentenceStart, wordIndex + sentenceEnd).trim();
+            }
         }
     }
-    
-    // Search forward for sentence end
-    let sentenceEnd = text.length - 1;
-    for (let i = wordIndex; i < text.length; i++) {
-        if (text[i].match(/[.!?]$/)) {
-            sentenceEnd = i;
-            break;
-        }
-    }
-    
-    return text.slice(sentenceStart, sentenceEnd + 1).join(' ');
+
+    return null;
 }
 ```
 
@@ -711,16 +760,16 @@ Raw Gaze Data (60fps)
 
 - All eye-tracking data processed locally
 - No video storage (only gaze coordinates)
-- Optional cloud sync with encryption
-- Parental consent required for users under 13
-- Transparent data usage policy
+- Optional cloud sync via Firebase Firestore (off by default)
+- Local-storage-only and anonymous-analytics toggles in Settings
+- Export or delete all stored data from the Settings page
 
 ## 🛠️ Tech Stack
 
 | Component | Technology |
 |-----------|------------|
 | Eye Tracking | WebGazer.js + Custom Kalman Filter |
-| Frontend | React + TypeScript |
+| Frontend | HTML, CSS, vanilla JavaScript (Manifest V3) |
 | Backend | Python Flask |
 | AI Integration | OpenAI GPT-4 / Anthropic Claude |
 | AR Rendering | WebXR (immersive-ar + hit-test) + custom WebGL renderer |
@@ -744,12 +793,11 @@ Raw Gaze Data (60fps)
 
 ## 📝 License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+No license file has been added to this repository yet.
 
 ## 🙏 Acknowledgments
 
 - [WebGazer.js](https://webgazer.cs.brown.edu/) for eye tracking
-- [Three.js](https://threejs.org/) for 3D rendering
 - [Chart.js](https://www.chartjs.org/) for visualizations
 - [OpenAI](https://openai.com/) and [Anthropic](https://www.anthropic.com/) for AI capabilities
 
