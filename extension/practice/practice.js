@@ -40,6 +40,7 @@
     difficultyScore: 0,
     currentWord: null,
     lastWordIndex: -1,
+    wpmHistory: [],
   };
 
   // DOM Elements
@@ -330,6 +331,7 @@
     state.startTime = Date.now();
     state.gazeData = [];
     state.fixationHistory = [];
+    state.wpmHistory = [];
 
     // Render passage
     renderPassage();
@@ -453,7 +455,9 @@
     if (!state.isActive || state.isPaused) return;
 
     // Update WPM
-    elements.metricWpm.textContent = calculateWPM();
+    const wpm = calculateWPM();
+    elements.metricWpm.textContent = wpm;
+    state.wpmHistory.push(wpm);
 
     // Update time
     const elapsed = Math.floor((Date.now() - state.startTime) / 1000);
@@ -461,8 +465,14 @@
     const seconds = elapsed % 60;
     elements.metricTime.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
 
-    // Update difficulty (simplified)
-    state.difficultyScore = Math.min(100, Math.round(20 + state.regressions * 5 + Math.random() * 10));
+    // Update difficulty: real regressions + how far below the reader's own
+    // practice pace they are (no backend round-trip needed on this page)
+    const liveWpm = calculateWPM();
+    const referencePace = 120;
+    const speedPenalty = liveWpm > 0 && liveWpm < referencePace
+      ? Math.round(((referencePace - liveWpm) / referencePace) * 40)
+      : 0;
+    state.difficultyScore = Math.min(100, Math.max(0, Math.round(15 + state.regressions * 8 + speedPenalty)));
     elements.metricDifficulty.textContent = `${state.difficultyScore}%`;
 
     // Update regressions
@@ -490,7 +500,7 @@
     elements.resultWpm.textContent = wpm;
     elements.resultAccuracy.textContent = `${accuracy}%`;
     elements.resultTime.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
-    elements.resultImprovement.textContent = `+${Math.round(Math.random() * 15)}%`;
+    elements.resultImprovement.textContent = formatImprovement(calculateImprovement());
     
     // Generate insight
     const insight = wpm > 130 
@@ -504,6 +514,28 @@
 
     // Save session data
     saveSessionData(wpm, accuracy, elapsed);
+  }
+
+  // Real improvement: compare the first third of the session with the last
+  // third (both measured on the same reader, same passage).
+  function calculateImprovement() {
+    const samples = state.wpmHistory.filter((v) => Number.isFinite(v) && v > 0);
+    if (samples.length < 6) return null;
+
+    const chunk = Math.max(1, Math.floor(samples.length / 3));
+    const early = samples.slice(0, chunk);
+    const late = samples.slice(-chunk);
+
+    const earlyAvg = early.reduce((a, b) => a + b, 0) / early.length;
+    const lateAvg = late.reduce((a, b) => a + b, 0) / late.length;
+
+    if (earlyAvg <= 0) return null;
+    return Math.round(((lateAvg - earlyAvg) / earlyAvg) * 100);
+  }
+
+  function formatImprovement(improvement) {
+    if (improvement === null || improvement === undefined) return '—';
+    return `${improvement >= 0 ? '+' : ''}${improvement}%`;
   }
 
   // Save session data

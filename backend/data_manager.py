@@ -3,10 +3,22 @@
 
 import os
 import json
+import math
 import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
 from collections import defaultdict
+
+
+def _json_default(obj):
+    """JSON hook for numpy scalars (and anything else we can stringify)."""
+    try:
+        if isinstance(obj, np.generic):
+            return obj.item()
+    except Exception:
+        pass
+    return str(obj)
+
 
 class DataManager:
     """Manages user data, sessions, and analytics"""
@@ -19,9 +31,67 @@ class DataManager:
         self.sessions = {}
         self.baselines = {}
         self.interventions = {}
+
+        # Local JSON store: without it every restart (including the Flask debug
+        # reloader) would silently wipe baselines and reading history.
+        self.store_path = os.environ.get('DATA_STORE_PATH') or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), 'data_store.json'
+        )
+        self._load_store()
         
         if self.use_firestore:
             self._init_firestore()
+
+    # ---- Local JSON persistence ---------------------------------------
+    def _load_store(self):
+        """Restore users/sessions/baselines from disk when present."""
+        if self.use_firestore or not os.path.exists(self.store_path):
+            return
+        try:
+            with open(self.store_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            self.users = data.get('users', {}) or {}
+            self.sessions = data.get('sessions', {}) or {}
+            self.baselines = data.get('baselines', {}) or {}
+            self.interventions = data.get('interventions', {}) or {}
+        except Exception as e:
+            print(f"Could not load local data store: {e}")
+
+    def _persist(self):
+        """Write the in-memory store to disk (no-op when using Firestore)."""
+        if self.use_firestore:
+            return
+        payload = {
+            'users': self.users,
+            'sessions': self.sessions,
+            'baselines': self.baselines,
+            'interventions': self.interventions,
+        }
+        try:
+            tmp_path = f"{self.store_path}.tmp"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(payload, f, default=_json_default)
+            os.replace(tmp_path, self.store_path)
+        except Exception as e:
+            print(f"Could not persist local data store: {e}")
+
+    @staticmethod
+    def _safe_mean(values, default=0.0):
+        """Mean over finite numbers only — empty/null-heavy input → default.
+
+        Keeps history/stats endpoints emitting valid JSON instead of NaN.
+        """
+        numbers = []
+        for value in values:
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                numbers.append(number)
+        if not numbers:
+            return float(default)
+        return float(sum(numbers) / len(numbers))
     
     def _init_firestore(self):
         """Initialize Firestore client"""
@@ -68,6 +138,7 @@ class DataManager:
         
         self.users[user_id].update(profile_data)
         self.users[user_id]['updatedAt'] = datetime.now().isoformat()
+        self._persist()
         
         return self.users[user_id]
     
@@ -84,6 +155,7 @@ class DataManager:
             return self._save_firestore('baselines', user_id, baseline)
         
         self.baselines[user_id] = baseline
+        self._persist()
         return baseline
     
     # Session Methods
@@ -101,6 +173,7 @@ class DataManager:
         
         # Update user stats
         self._update_user_stats(user_id, session)
+        self._persist()
         
         return session
     
@@ -137,16 +210,21 @@ class DataManager:
     
     # Stats Methods
     def get_user_stats(self, user_id: str) -> Dict:
-        """Get user's reading statistics"""
+        """Get user's reading statistics.
+
+        Works before a profile exists: sessions alone are enough to compute
+        totals (previously stats stayed at 0 because no profile was ever
+        created by the extension).
+        """
         if self.use_firestore:
-            user_data = self._get_firestore('users', user_id)
+            user_data = self._get_firestore('users', user_id) or {}
         else:
-            user_data = self.users.get(user_id)
-        
-        if not user_data:
-            return self._get_default_stats()
+            user_data = self.users.get(user_id) or {}
         
         sessions = self.get_user_sessions(user_id)
+        
+        if not user_data and not sessions:
+            return self._get_default_stats()
         
         # Calculate stats from sessions
         total_words = 0
@@ -155,30 +233,34 @@ class DataManager:
         wpm_values = []
         
         for session in sessions:
-            total_words += session.get('wordsRead', 0)
-            total_duration += session.get('duration', 0)
-            difficulty_scores.extend(session.get('difficultyScores', []))
+            total_words += session.get('wordsRead', 0) or 0
+            total_duration += session.get('duration', 0) or 0
+            difficulty_scores.extend(session.get('difficultyScores') or [])
+            if session.get('avgDifficulty') is not None:
+                difficulty_scores.append(session.get('avgDifficulty'))
             if session.get('wpm'):
-                wpm_values.append(session['wpm'])
+                wpm_values.append(session.get('wpm'))
         
         # Today's stats
         today = datetime.now().date().isoformat()
         today_sessions = [
             s for s in sessions
-            if s.get('startTime', '').startswith(today)
+            if str(s.get('startTime', '') or '').startswith(today)
         ]
         
-        today_words = sum(s.get('wordsRead', 0) for s in today_sessions)
-        today_wpm = np.mean([s.get('wpm', 0) for s in today_sessions if s.get('wpm')]) if today_sessions else 0
+        today_words = sum(s.get('wordsRead', 0) or 0 for s in today_sessions)
+        today_wpm = self._safe_mean(
+            [s.get('wpm') for s in today_sessions if s.get('wpm')]
+        )
         
         return {
-            'wpm': float(user_data.get('averageWPM', today_wpm)),
-            'wordsRead': total_words,
-            'todayWords': today_words,
+            'wpm': float(user_data.get('averageWPM') or self._safe_mean(wpm_values) or today_wpm),
+            'wordsRead': int(total_words),
+            'todayWords': int(today_words),
             'todayWPM': float(today_wpm),
-            'avgDifficulty': float(np.mean(difficulty_scores)) if difficulty_scores else 0,
+            'avgDifficulty': self._safe_mean(difficulty_scores),
             'totalSessions': len(sessions),
-            'totalDuration': total_duration,
+            'totalDuration': float(total_duration),
             'improvement': self._calculate_improvement(sessions),
         }
     
@@ -191,8 +273,8 @@ class DataManager:
         early = sessions[:5]
         late = sessions[-5:]
         
-        early_wpm = np.mean([s.get('wpm', 0) for s in early if s.get('wpm')]) if any(s.get('wpm') for s in early) else 0
-        late_wpm = np.mean([s.get('wpm', 0) for s in late if s.get('wpm')]) if any(s.get('wpm') for s in late) else 0
+        early_wpm = self._safe_mean([s.get('wpm') for s in early if s.get('wpm')])
+        late_wpm = self._safe_mean([s.get('wpm') for s in late if s.get('wpm')])
         
         if early_wpm > 0:
             return float(((late_wpm - early_wpm) / early_wpm) * 100)
@@ -204,13 +286,13 @@ class DataManager:
             return
         
         user = self.users[user_id]
-        user['totalWordsRead'] = user.get('totalWordsRead', 0) + session.get('wordsRead', 0)
+        user['totalWordsRead'] = user.get('totalWordsRead', 0) + (session.get('wordsRead', 0) or 0)
         
         # Update average WPM
         sessions = self.sessions.get(user_id, [])
         wpm_values = [s.get('wpm', 0) for s in sessions if s.get('wpm')]
         if wpm_values:
-            user['averageWPM'] = float(np.mean(wpm_values))
+            user['averageWPM'] = self._safe_mean(wpm_values)
         
         user['lastSession'] = datetime.now().isoformat()
     
@@ -222,20 +304,28 @@ class DataManager:
         # Group by date
         history = defaultdict(list)
         for session in sessions:
-            date = session.get('startTime', '')[:10]
+            date = str(session.get('startTime', '') or '')[:10]
             if date:
                 history[date].append(session)
         
-        # Convert to list
+        # Convert to list (means are computed over finite numbers only so the
+        # response stays valid JSON — NaN would break response.json() clients)
         history_list = []
         for date in sorted(history.keys(), reverse=True)[:days]:
             day_sessions = history[date]
+            difficulties = [
+                s.get('difficultyScore') if s.get('difficultyScore') is not None
+                else s.get('avgDifficulty')
+                for s in day_sessions
+            ]
             history_list.append({
                 'date': date,
                 'sessions': len(day_sessions),
-                'wordsRead': sum(s.get('wordsRead', 0) for s in day_sessions),
-                'avgWPM': float(np.mean([s.get('wpm', 0) for s in day_sessions if s.get('wpm')])) if day_sessions else 0,
-                'avgDifficulty': float(np.mean([s.get('difficultyScore', 0) for s in day_sessions if s.get('difficultyScore')])) if day_sessions else 0,
+                'wordsRead': sum(s.get('wordsRead', 0) or 0 for s in day_sessions),
+                'avgWPM': self._safe_mean(
+                    [s.get('wpm') for s in day_sessions if s.get('wpm')]
+                ),
+                'avgDifficulty': self._safe_mean(difficulties),
             })
         
         return {
@@ -283,8 +373,8 @@ class DataManager:
             
             weekly_averages.append({
                 'week': week,
-                'avgWPM': float(np.mean(wpm_values)) if wpm_values else 0,
-                'totalWords': sum(s.get('wordsRead', 0) for s in week_sessions),
+                'avgWPM': self._safe_mean(wpm_values),
+                'totalWords': sum(s.get('wordsRead', 0) or 0 for s in week_sessions),
                 'sessions': len(week_sessions),
             })
         
@@ -309,6 +399,9 @@ class DataManager:
         for intervention in new_interventions:
             intervention['seen'] = True
         
+        if new_interventions:
+            self._persist()
+        
         return new_interventions
     
     # Weak Spots Analysis
@@ -327,8 +420,8 @@ class DataManager:
         # Analyze patterns
         high_difficulty_count = 0
         for session in sessions:
-            difficulty_scores = session.get('difficultyScores', [])
-            avg_difficulty = np.mean(difficulty_scores) if difficulty_scores else 0
+            difficulty_scores = session.get('difficultyScores') or []
+            avg_difficulty = self._safe_mean(difficulty_scores)
             
             if avg_difficulty > 60:
                 high_difficulty_count += 1

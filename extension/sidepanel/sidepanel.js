@@ -90,9 +90,20 @@ document.addEventListener('DOMContentLoaded', () => {
         regressions = 0;
         updateTrackingUI();
         startMetricsUpdate();
+
+        if (response.tabNotified === false) {
+          showNotification('This page cannot be tracked — open a regular web page', 'info');
+        }
+      } else {
+        showNotification(
+          'Could not start tracking: ' +
+            ((response && (response.error || response.hint)) || 'unknown error'),
+          'error'
+        );
       }
     } catch (error) {
       console.error('Failed to start tracking:', error);
+      showNotification('Could not start tracking: ' + error.message, 'error');
     }
   }
 
@@ -108,9 +119,16 @@ document.addEventListener('DOMContentLoaded', () => {
         sessionStartTime = null;
         updateTrackingUI();
         stopMetricsUpdate();
+      } else {
+        showNotification(
+          'Could not stop tracking: ' +
+            ((response && (response.error || response.hint)) || 'unknown error'),
+          'error'
+        );
       }
     } catch (error) {
       console.error('Failed to stop tracking:', error);
+      showNotification('Could not stop tracking: ' + error.message, 'error');
     }
   }
 
@@ -174,18 +192,30 @@ document.addEventListener('DOMContentLoaded', () => {
   async function calibrate() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      
-      if (tab) {
-        const response = await chrome.tabs.sendMessage(tab.id, {
-          type: 'START_CALIBRATION',
-        });
 
-        if (response && response.success) {
-          showNotification('Calibration complete!', 'success');
-        }
+      if (!tab) {
+        showNotification('Calibration failed: no active tab', 'error');
+        return;
+      }
+
+      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'START_CALIBRATION',
+      });
+
+      if (response && response.success) {
+        showNotification('Calibration complete!', 'success');
+      } else {
+        showNotification(
+          'Calibration failed: ' +
+            ((response && response.error) || 'content script unreachable — reload the page'),
+          'error'
+        );
       }
     } catch (error) {
       console.error('Calibration failed:', error);
+      showNotification('Calibration failed: ' + error.message, 'error');
     }
   }
 
@@ -208,29 +238,26 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateMetrics() {
     if (!isTracking || !sessionStartTime) return;
 
-    // Update time
+    // Session timer (always real)
     const elapsed = Math.floor((Date.now() - sessionStartTime) / 1000);
     const minutes = Math.floor(elapsed / 60);
     const seconds = elapsed % 60;
     elements.metricTime.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
 
-    // Update WPM (simulated for demo)
-    const wpm = Math.round(120 + Math.random() * 40);
-    elements.metricWpm.textContent = wpm;
+    // WPM / words / regressions / difficulty published by the content script
+    chrome.storage.local.get(['liveStats'], (result) => {
+      const stats = result.liveStats;
+      if (!stats || !stats.updatedAt) return;
+      if (Date.now() - stats.updatedAt > 30000) return; // stale — keep last values
 
-    // Update words (simulated)
-    wordsRead += Math.floor(Math.random() * 3);
-    elements.metricWords.textContent = wordsRead;
+      wordsRead = stats.wordsRead || 0;
+      regressions = stats.regressions || 0;
 
-    // Update regressions (simulated)
-    if (Math.random() > 0.9) {
-      regressions++;
+      elements.metricWpm.textContent = Math.round(stats.wpm || 0);
+      elements.metricWords.textContent = wordsRead;
       elements.metricRegressions.textContent = regressions;
-    }
-
-    // Update difficulty (simulated)
-    const difficulty = Math.round(20 + Math.random() * 30);
-    elements.difficultyValue.textContent = `${difficulty}%`;
+      elements.difficultyValue.textContent = `${Math.round(stats.difficulty || 0)}%`;
+    });
   }
 
   async function loadTodayStats() {

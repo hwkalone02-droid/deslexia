@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
     practiceBtn: document.getElementById('practice-btn'),
     arModeBtn: document.getElementById('ar-mode-btn'),
     dashboardLink: document.getElementById('dashboard-link'),
+    sidepanelLink: document.getElementById('sidepanel-link'),
     settingsBtn: document.getElementById('settings-btn'),
     trackingStatus: document.getElementById('tracking-status'),
     calibrationStatus: document.getElementById('calibration-status'),
@@ -59,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
   elements.practiceBtn.addEventListener('click', startPractice);
   elements.arModeBtn.addEventListener('click', launchARMode);
   elements.dashboardLink.addEventListener('click', openDashboard);
+  elements.sidepanelLink.addEventListener('click', openSidePanel);
   elements.settingsBtn.addEventListener('click', openSettings);
 
   // Functions
@@ -72,7 +74,22 @@ document.addEventListener('DOMContentLoaded', () => {
       if (response && response.success) {
         isTracking = true;
         updateUI();
-        showNotification('Eye tracking started!', 'success');
+
+        if (response.tabNotified === false) {
+          showNotification('This page cannot be tracked — open a regular web page', 'info');
+        } else {
+          showNotification('Eye tracking started!', 'success');
+        }
+
+        if (response.calibration === false) {
+          showNotification('Tip: calibrate your eyes to enable difficulty detection', 'info');
+        }
+      } else {
+        showNotification(
+          'Failed to start tracking: ' +
+            ((response && (response.error || response.hint)) || 'unknown error'),
+          'error'
+        );
       }
     } catch (error) {
       showNotification('Failed to start tracking: ' + error.message, 'error');
@@ -89,7 +106,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (response && response.success) {
         isTracking = false;
         updateUI();
-        showNotification('Eye tracking stopped', 'info');
+        showNotification(response.warning || 'Eye tracking stopped', 'info');
+      } else {
+        showNotification(
+          'Failed to stop tracking: ' +
+            ((response && (response.error || response.hint)) || 'unknown error'),
+          'error'
+        );
       }
     } catch (error) {
       showNotification('Failed to stop tracking: ' + error.message, 'error');
@@ -98,19 +121,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function calibrate() {
     try {
-      // Send calibration request to content script
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      
-      if (tab) {
-        const response = await chrome.tabs.sendMessage(tab.id, {
-          type: 'START_CALIBRATION',
-        });
 
-        if (response && response.success) {
-          isCalibrated = true;
-          updateUI();
-          showNotification('Calibration complete!', 'success');
-        }
+      if (!tab) {
+        showNotification('Calibration failed: no active tab', 'error');
+        return;
+      }
+
+      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'START_CALIBRATION',
+      });
+
+      if (response && response.success) {
+        isCalibrated = true;
+        updateUI();
+        showNotification('Calibration complete!', 'success');
+      } else {
+        showNotification(
+          'Calibration failed: ' +
+            ((response && response.error) || 'content script unreachable — reload the page'),
+          'error'
+        );
       }
     } catch (error) {
       showNotification('Calibration failed: ' + error.message, 'error');
@@ -195,6 +228,26 @@ document.addEventListener('DOMContentLoaded', () => {
   function openSettings() {
     const settingsUrl = chrome.runtime.getURL('settings/settings.html');
     chrome.tabs.create({ url: settingsUrl });
+  }
+
+  // The side panel needs chrome.sidePanel (declared in the manifest); it is
+  // opened from here because the toolbar action is bound to this popup.
+  async function openSidePanel() {
+    try {
+      if (!chrome.sidePanel || !chrome.sidePanel.open) {
+        showNotification('Side panel requires Chrome 114+', 'error');
+        return;
+      }
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) {
+        showNotification('No active tab for the side panel', 'error');
+        return;
+      }
+      await chrome.sidePanel.open({ tabId: tab.id });
+      window.close();
+    } catch (error) {
+      showNotification('Could not open side panel: ' + error.message, 'error');
+    }
   }
 
   function updateUI() {

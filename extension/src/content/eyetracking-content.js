@@ -19,24 +19,32 @@
   let state = {
     isTracking: false,
     isCalibrated: false,
+    isCalibrating: false,
     gazeData: [],
     fixationHistory: [],
     currentWord: null,
     readingStartTime: null,
     wordsRead: 0,
     difficultyScore: 0,
+    difficultyScores: [],
     assistanceVisible: false,
     userId: null,
     baseline: null,
   };
+
+  // Handle for the 2-second difficulty loop (cleared on stop)
+  let monitorInterval = null;
   
   // Difficult-word capture (feeds the AR AI practice mode)
   let lastRecordedWord = '';
   let lastRecordedTime = 0;
 
   // Initialize content script
-  function init() {
+  async function init() {
     console.log('Gaze-to-Context content script loaded');
+
+    // A stable userId is required by every backend call (calibration, difficulty)
+    state.userId = await resolveUserId();
     
     // Create overlay elements
     createAssistanceOverlay();
@@ -55,12 +63,30 @@
       }
     });
     
-    // Check if tracking should be active
+    // Check if tracking should be active (and restore a previous calibration)
     chrome.storage.local.get(['userState'], (result) => {
       if (result.userState && result.userState.isTracking) {
-        state.userId = result.userState.userId;
-        state.baseline = result.userState.baseline;
+        state.userId = state.userId || result.userState.userId;
+        state.baseline = result.userState.baseline || null;
+        state.isCalibrated = !!(result.userState.calibrationComplete || state.baseline);
         startTracking();
+      }
+    });
+  }
+
+  // Every caller needs the same id the backend stores sessions under
+  function resolveUserId() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(['userId', 'userState'], (result) => {
+          resolve(
+            result.userId ||
+            (result.userState && result.userState.userId) ||
+            'anonymous'
+          );
+        });
+      } catch (e) {
+        resolve('anonymous');
       }
     });
   }
@@ -214,6 +240,16 @@
         showAssistance(message.data);
         sendResponse({ success: true });
         break;
+      case 'START_TRACKING':
+        // Dashboard / other pages target the tab directly
+        state.userId = state.userId || 'anonymous';
+        startTracking();
+        sendResponse({ success: true });
+        break;
+      case 'START_CALIBRATION':
+        // Async: waits for gaze samples, then posts them to the backend
+        startCalibration(sendResponse);
+        return true;
       case 'UPDATE_SETTINGS':
         // Merge with stored settings so partial messages (e.g. reading-mode toggle) work
         chrome.storage.local.get(['settings'], (result) => {
@@ -232,6 +268,11 @@
     
     state.isTracking = true;
     state.readingStartTime = Date.now();
+
+    // New session → fresh gaze buffer and score history (calibration collects
+    // from this buffer, so stale points from a previous session are dropped)
+    state.gazeData = [];
+    state.difficultyScores = [];
     
     // Inject WebGazer if not already loaded
     if (!window.webgazer) {
@@ -270,12 +311,41 @@
           processGazeData(data, timestamp);
         }
       }).begin();
-      
+
       // Hide video feed
-      const video = document.getElementById('webgazerVideoFeed');
-      if (video) video.style.display = 'none';
+      hideGazerVideo();
     };
     document.head.appendChild(script);
+  }
+
+  // Hide the WebGazer camera preview (the extension never shows the video)
+  function hideGazerVideo() {
+    const video = document.getElementById('webgazerVideoFeed');
+    if (video) video.style.display = 'none';
+  }
+
+  // (Re)attach the gaze listener for the current session. WebGazer itself is
+  // injected once by injectWebGazer(); this wires the callback and restarts
+  // the camera pipeline when tracking is toggled off and back on.
+  function startGazeCollection() {
+    if (!window.webgazer) {
+      // Still loading → injectWebGazer()'s onload handler wires it up
+      return;
+    }
+
+    try {
+      window.webgazer.setGazeListener((data, timestamp) => {
+        if (data && state.isTracking) {
+          processGazeData(data, timestamp);
+        }
+      });
+      if (typeof window.webgazer.begin === 'function') {
+        window.webgazer.begin();
+      }
+      hideGazerVideo();
+    } catch (e) {
+      console.warn('Gaze-to-Context: gaze collection not ready yet', e);
+    }
   }
 
   // Process gaze data
@@ -441,9 +511,97 @@
     }
   }
 
+  // Calibrate against the backend: collect live gaze samples, send them to
+  // /api/calibration/calibrate and store the personal baseline (PBFD/PBR/PBRS).
+  async function startCalibration(sendResponse) {
+    if (state.isCalibrating) {
+      sendResponse({ success: false, error: 'Calibration already in progress' });
+      return;
+    }
+    state.isCalibrating = true;
+
+    try {
+      state.userId = await resolveUserId();
+
+      // Calibration needs gaze data → make sure tracking (and the camera) is on
+      if (!state.isTracking) startTracking();
+
+      const gazeData = await waitForGazeSamples(10, 20000);
+      if (gazeData.length < 10) {
+        sendResponse({
+          success: false,
+          error: 'No gaze data yet — allow camera access, then try again',
+        });
+        return;
+      }
+
+      const response = await chrome.runtime.sendMessage({
+        type: 'CALIBRATE',
+        userId: state.userId,
+        gazeData: gazeData,
+      });
+
+      if (response && response.success) {
+        state.isCalibrated = true;
+        state.baseline = response.baseline || null;
+
+        chrome.storage.local.get(['userState'], (result) => {
+          const userState = result.userState || {};
+          userState.calibrationComplete = true;
+          userState.baseline = state.baseline;
+          userState.userId = state.userId;
+          chrome.storage.local.set({ userState });
+        });
+
+        sendResponse({ success: true, baseline: response.baseline });
+      } else {
+        sendResponse({
+          success: false,
+          error: (response && response.error) ||
+            'Backend unreachable — start it with: python app.py',
+        });
+      }
+    } catch (error) {
+      sendResponse({ success: false, error: error.message });
+    } finally {
+      state.isCalibrating = false;
+    }
+  }
+
+  // Wait until enough gaze samples are buffered (or the timeout elapses)
+  function waitForGazeSamples(minCount, timeoutMs) {
+    return new Promise((resolve) => {
+      const startedAt = Date.now();
+      const check = () => {
+        if (state.gazeData.length >= minCount || Date.now() - startedAt >= timeoutMs) {
+          resolve(state.gazeData.slice());
+        } else {
+          setTimeout(check, 250);
+        }
+      };
+      check();
+    });
+  }
+
+  // Push the latest metrics to storage so the side panel shows live, real numbers
+  function publishLiveStats(metrics, difficultyScore) {
+    try {
+      chrome.storage.local.set({
+        liveStats: {
+          wpm: Math.round(metrics.wpm || 0),
+          wordsRead: metrics.wordsRead || 0,
+          regressions: metrics.regressionCount || 0,
+          difficulty: Math.round(difficultyScore || 0),
+          updatedAt: Date.now(),
+        },
+      });
+    } catch (e) { /* storage unavailable */ }
+  }
+
   // Start difficulty monitoring
   function startDifficultyMonitoring() {
-    setInterval(async () => {
+    if (monitorInterval) return;
+    monitorInterval = setInterval(async () => {
       if (!state.isTracking || !state.isCalibrated) return;
 
       // Calculate current metrics
@@ -460,7 +618,13 @@
 
         if (response && response.difficultyScore !== undefined) {
           state.difficultyScore = response.difficultyScore;
-          
+
+          // Keep the session history (used by stats, dashboard and improvement)
+          state.difficultyScores.push(Math.round(response.difficultyScore));
+          if (state.difficultyScores.length > 500) state.difficultyScores.shift();
+
+          publishLiveStats(metrics, response.difficultyScore);
+
           // Remember words the user struggled with for AI practice drills
           recordDifficultWord(state.currentWord, state.difficultyScore);
           
@@ -501,7 +665,9 @@
     const regressionRate = regressionCount / Math.max(recentFixations.length, 1);
 
     // Reading speed (WPM)
-    const elapsedMinutes = (now - state.readingStartTime) / 60000;
+    const elapsedMinutes = state.readingStartTime
+      ? (now - state.readingStartTime) / 60000
+      : 0;
     const wpm = state.wordsRead / Math.max(elapsedMinutes, 0.1);
 
     return {
@@ -509,6 +675,7 @@
       regressionRate,
       wpm,
       fixationCount: recentFixations.length,
+      regressionCount,
       wordsRead: state.wordsRead,
     };
   }
@@ -926,23 +1093,50 @@
   // Stop tracking
   function stopTracking() {
     state.isTracking = false;
-    
+
+    if (monitorInterval) {
+      clearInterval(monitorInterval);
+      monitorInterval = null;
+    }
+
     if (window.webgazer) {
       window.webgazer.end();
     }
 
-    // Save session data
-    chrome.runtime.sendMessage({
+    // Save session data with real, numeric metrics
+    const metrics = calculateReadingMetrics();
+    const difficultyScores = state.difficultyScores.slice();
+    const avgDifficulty = difficultyScores.length
+      ? Math.round(difficultyScores.reduce((sum, s) => sum + s, 0) / difficultyScores.length)
+      : 0;
+    const durationSeconds = state.readingStartTime
+      ? Math.max(1, Math.round((Date.now() - state.readingStartTime) / 1000))
+      : 0;
+
+    const payload = {
       type: 'SAVE_READING_DATA',
       userId: state.userId,
       readingData: {
-        startTime: state.readingStartTime,
-        endTime: Date.now(),
+        startTime: state.readingStartTime
+          ? new Date(state.readingStartTime).toISOString()
+          : new Date().toISOString(),
+        endTime: new Date().toISOString(),
         wordsRead: state.wordsRead,
-        difficultyScores: state.gazeData.map(g => g.difficulty),
+        wpm: Math.round(metrics.wpm || 0),
+        avgDifficulty,
+        difficultyScores,
         fixations: state.fixationHistory,
+        duration: durationSeconds,
+        mode: 'web',
       },
-    });
+    };
+
+    state.difficultyScores = [];
+
+    try {
+      const sent = chrome.runtime.sendMessage(payload);
+      if (sent && typeof sent.catch === 'function') sent.catch(() => {});
+    } catch (e) { /* service worker unavailable */ }
   }
 
   // Initialize when DOM is ready

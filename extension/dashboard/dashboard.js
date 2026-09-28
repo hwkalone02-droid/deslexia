@@ -2,32 +2,70 @@
 // Handles charts, data visualization, and user interactions
 
 document.addEventListener('DOMContentLoaded', () => {
-  // Initialize
-  init();
-  
+  // Charts first — init() refreshes them with real data once the backend answers
+  initCharts();
+
   // Navigation
   setupNavigation();
-  
-  // Charts
-  initCharts();
-  
+
+  // Initialize
+  init();
+
   // Event listeners
   setupEventListeners();
 });
 
+// The dashboard must read the same id the popup, practice and AR pages use
+let currentUserId = 'anonymous';
+const chartInstances = {};
+
+function getUserId() {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(['userId'], (result) => resolve(result.userId || 'anonymous'));
+    } catch (e) {
+      resolve('anonymous');
+    }
+  });
+}
+
+function storageGet(keys) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(keys, (result) => resolve(result || {}));
+    } catch (e) {
+      resolve({});
+    }
+  });
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url);
+  return response.json();
+}
+
+function finite(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// Show/hide the "sample data" caption
+function setSampleNote(id, showingSample) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = !showingSample;
+}
+
 // Initialize dashboard
 async function init() {
-  // Load user data
-  await loadUserData();
-  
-  // Load stats
-  await loadStats();
-  
-  // Load sessions
-  await loadSessions();
-  
-  // Generate heatmap
-  generateHeatmap();
+  currentUserId = await getUserId();
+
+  await Promise.all([
+    loadUserData(),
+    loadStats(),
+    loadSessions(),
+    loadAnalytics(),
+    updateInsights(),
+  ]);
 }
 
 // Setup navigation
@@ -62,17 +100,17 @@ function showSection(sectionId) {
 
 // Initialize charts
 function initCharts() {
-  initWPMChart();
-  initDifficultyChart();
-  initImprovementChart();
-  initComparisonChart();
+  chartInstances.wpm = initWPMChart();
+  chartInstances.difficulty = initDifficultyChart();
+  chartInstances.improvement = initImprovementChart();
+  chartInstances.comparison = initComparisonChart();
 }
 
 // WPM Chart
 function initWPMChart() {
   const ctx = document.getElementById('wpm-chart').getContext('2d');
   
-  new Chart(ctx, {
+  return new Chart(ctx, {
     type: 'line',
     data: {
       labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6'],
@@ -125,7 +163,7 @@ function initWPMChart() {
 function initDifficultyChart() {
   const ctx = document.getElementById('difficulty-chart').getContext('2d');
   
-  new Chart(ctx, {
+  return new Chart(ctx, {
     type: 'doughnut',
     data: {
       labels: ['Low', 'Moderate', 'High', 'Critical'],
@@ -163,21 +201,15 @@ function initDifficultyChart() {
 function initImprovementChart() {
   const ctx = document.getElementById('improvement-chart').getContext('2d');
   
-  new Chart(ctx, {
+  return new Chart(ctx, {
     type: 'bar',
     data: {
-      labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+      labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6'],
       datasets: [
         {
-          label: 'Web Reading',
-          data: [120, 125, 130, 135, 140, 148],
+          label: 'Words read',
+          data: [1200, 1450, 1600, 1750, 1900, 2100],
           backgroundColor: 'rgba(102, 126, 234, 0.8)',
-          borderRadius: 4
-        },
-        {
-          label: 'AR Practice',
-          data: [115, 122, 128, 138, 145, 155],
-          backgroundColor: 'rgba(118, 75, 162, 0.8)',
           borderRadius: 4
         }
       ]
@@ -216,26 +248,17 @@ function initImprovementChart() {
 function initComparisonChart() {
   const ctx = document.getElementById('comparison-chart').getContext('2d');
   
-  new Chart(ctx, {
+  return new Chart(ctx, {
     type: 'radar',
     data: {
-      labels: ['Speed', 'Accuracy', 'Comprehension', 'Focus', 'Retention'],
+      labels: ['Speed', 'Accuracy', 'Consistency', 'Progress', 'Engagement'],
       datasets: [
         {
-          label: 'Web Mode',
+          label: 'Your profile',
           data: [75, 80, 70, 65, 72],
           backgroundColor: 'rgba(102, 126, 234, 0.2)',
           borderColor: '#667eea',
           pointBackgroundColor: '#667eea',
-          pointBorderColor: '#fff',
-          pointBorderWidth: 2
-        },
-        {
-          label: 'AR Mode',
-          data: [82, 85, 78, 88, 80],
-          backgroundColor: 'rgba(118, 75, 162, 0.2)',
-          borderColor: '#764ba2',
-          pointBackgroundColor: '#764ba2',
           pointBorderColor: '#fff',
           pointBorderWidth: 2
         }
@@ -279,8 +302,7 @@ function initComparisonChart() {
 // Load user data
 async function loadUserData() {
   try {
-    const response = await fetch('http://localhost:5000/api/user/profile/current-user');
-    const data = await response.json();
+    const data = await fetchJson(`http://localhost:5000/api/user/profile/${currentUserId}`);
     
     if (data.success && data.profile) {
       updateUserProfile(data.profile);
@@ -293,23 +315,13 @@ async function loadUserData() {
 // Load stats
 async function loadStats() {
   try {
-    const response = await fetch('http://localhost:5000/api/data/stats/current-user');
-    const data = await response.json();
+    const data = await fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`);
     
     if (data.success && data.stats) {
       updateStats(data.stats);
     }
   } catch (error) {
     console.error('Failed to load stats:', error);
-    // Use default stats
-    updateStats({
-      wpm: 145,
-      wordsRead: 12500,
-      avgDifficulty: 35,
-      totalSessions: 28,
-      totalDuration: 43200,
-      improvement: 15
-    });
   }
 }
 
@@ -324,20 +336,14 @@ function updateStats(stats) {
 // Load sessions
 async function loadSessions() {
   try {
-    const response = await fetch('http://localhost:5000/api/data/history/current-user');
-    const data = await response.json();
+    const data = await fetchJson(`http://localhost:5000/api/data/history/${currentUserId}`);
     
     if (data.success && data.history) {
       updateSessionsTable(data.history.history || []);
     }
   } catch (error) {
     console.error('Failed to load sessions:', error);
-    // Use mock data
-    updateSessionsTable([
-      { date: '2024-01-15', sessions: 3, wordsRead: 1200, avgWPM: 142, avgDifficulty: 32 },
-      { date: '2024-01-14', sessions: 2, wordsRead: 800, avgWPM: 138, avgDifficulty: 38 },
-      { date: '2024-01-13', sessions: 4, wordsRead: 1500, avgWPM: 145, avgDifficulty: 28 },
-    ]);
+    updateSessionsTable([]);
   }
 }
 
@@ -368,7 +374,7 @@ function updateSessionsTable(sessions) {
   `).join('');
 }
 
-// Generate heatmap
+// Generate heatmap (sample grid — used when there is no history yet)
 function generateHeatmap() {
   const container = document.getElementById('heatmap-container');
   
@@ -380,17 +386,261 @@ function generateHeatmap() {
   }
   
   container.innerHTML = html;
+  setSampleNote('heatmap-note', true);
+}
+
+// ---- Real analytics (charts, heatmap, activity) ----
+
+async function loadAnalytics() {
+  try {
+    const [historyData, improvementData, heatmapData, statsData] = await Promise.all([
+      fetchJson(`http://localhost:5000/api/data/history/${currentUserId}?days=30`),
+      fetchJson(`http://localhost:5000/api/analytics/improvement/${currentUserId}`),
+      fetchJson(`http://localhost:5000/api/analytics/heatmap/${currentUserId}?days=28`),
+      fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`),
+    ]);
+
+    const days = ((historyData.history || {}).history || [])
+      .filter((d) => d && d.sessions > 0);
+    const weekly = ((improvementData.improvement || {}).weekly || [])
+      .filter((w) => w && w.sessions > 0);
+    const heatmap = heatmapData.heatmap || [];
+    const stats = (statsData.stats || {});
+
+    const hasData = days.length > 0;
+    setSampleNote('chart-data-note', !hasData);
+
+    if (weekly.length) {
+      updateTrendChart(weekly);
+      updateImprovementChart(weekly);
+    }
+    if (days.length) updateDifficultyChart(days);
+    if (hasData) updateProfileChart(days, stats);
+
+    renderHeatmap(heatmap);
+    updateActivity(days);
+  } catch (error) {
+    console.error('Failed to load analytics:', error);
+    // Backend offline → keep the (labelled) sample charts
+    setSampleNote('chart-data-note', true);
+    setSampleNote('heatmap-note', true);
+    generateHeatmap();
+  }
+}
+
+function updateTrendChart(weekly) {
+  const chart = chartInstances.wpm;
+  if (!chart) return;
+  chart.data.labels = weekly.map((w) => w.week);
+  chart.data.datasets[0].data = weekly.map((w) => Math.round(finite(w.avgWPM)));
+  chart.update();
+}
+
+function updateDifficultyChart(days) {
+  const chart = chartInstances.difficulty;
+  if (!chart) return;
+
+  // Low / Moderate / High / Critical buckets from daily average difficulty
+  const buckets = [0, 0, 0, 0];
+  days.forEach((day) => {
+    const value = finite(day.avgDifficulty);
+    if (value < 40) buckets[0]++;
+    else if (value < 60) buckets[1]++;
+    else if (value < 75) buckets[2]++;
+    else buckets[3]++;
+  });
+
+  chart.data.datasets[0].data = buckets;
+  chart.update();
+}
+
+function updateImprovementChart(weekly) {
+  const chart = chartInstances.improvement;
+  if (!chart) return;
+  chart.data.labels = weekly.map((w) => w.week);
+  chart.data.datasets[0].data = weekly.map((w) => Math.round(finite(w.totalWords)));
+  chart.update();
+}
+
+// Profile radar, computed only from metrics we actually measure
+function updateProfileChart(days, stats) {
+  const chart = chartInstances.comparison;
+  if (!chart) return;
+
+  const wpm = finite(stats.wpm);
+  const accuracy = clamp(Math.round(100 - finite(stats.avgDifficulty)));
+
+  // Consistency: 100 when daily WPM never varies, 0 when it swings wildly
+  const wpms = days.map((d) => finite(d.avgWPM)).filter((v) => v > 0);
+  let consistency = 0;
+  if (wpms.length >= 2) {
+    const mean = wpms.reduce((a, b) => a + b, 0) / wpms.length;
+    const variance = wpms.reduce((a, b) => a + (b - mean) ** 2, 0) / wpms.length;
+    const cv = mean > 0 ? Math.sqrt(variance) / mean : 1;
+    consistency = clamp(Math.round(100 - cv * 100));
+  }
+
+  const progress = clamp(Math.round(50 + finite(stats.improvement) / 2));
+
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const recentSessions = days
+    .filter((d) => d.date && new Date(d.date).getTime() >= weekAgo)
+    .reduce((sum, d) => sum + finite(d.sessions), 0);
+  const engagement = Math.min(100, recentSessions * 10);
+
+  chart.data.datasets[0].data = [
+    Math.min(100, Math.round(wpm / 2)), // Speed (200 WPM = 100)
+    accuracy,
+    consistency,
+    progress,
+    engagement,
+  ];
+  chart.update();
+}
+
+function clamp(value, min = 0, max = 100) {
+  return Math.max(min, Math.min(max, value));
+}
+
+// Real heatmap from /api/analytics/heatmap (falls back to the sample grid)
+function renderHeatmap(entries) {
+  const container = document.getElementById('heatmap-container');
+  if (!container) return;
+
+  const days = (entries || []).filter((entry) => entry && entry.date);
+  if (!days.length) {
+    generateHeatmap();
+    return;
+  }
+
+  setSampleNote('heatmap-note', false);
+
+  const byDate = {};
+  days.forEach((entry) => { byDate[entry.date] = entry; });
+
+  const cells = [];
+  for (let i = 27; i >= 0; i--) {
+    const date = new Date();
+    date.setDate(date.getDate() - i);
+    const key = date.toISOString().slice(0, 10);
+    const entry = byDate[key];
+    const wpm = entry ? finite(entry.value) : 0;
+    const level = wpm <= 0 ? 0 : wpm < 80 ? 1 : wpm < 110 ? 2 : wpm < 140 ? 3 : 4;
+    const title = entry ? `${key}: ${Math.round(wpm)} WPM` : `${key}: no session`;
+    cells.push(`<div class="heatmap-cell ${level > 0 ? `level-${level}` : ''}" title="${title}"></div>`);
+  }
+  container.innerHTML = cells.join('');
+}
+
+// Recent activity list, built from real session history
+function updateActivity(days) {
+  const list = document.getElementById('activity-list');
+  if (!list) return;
+
+  const recent = (days || []).slice(0, 4);
+
+  if (!recent.length) {
+    list.innerHTML = `
+      <div class="activity-item">
+        <div class="activity-icon">👀</div>
+        <div class="activity-content">
+          <div class="activity-title">No sessions yet</div>
+          <div class="activity-desc">Start tracking or open AI practice to log your first session.</div>
+        </div>
+        <div class="activity-time">—</div>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = recent.map((day) => `
+    <div class="activity-item">
+      <div class="activity-icon">📖</div>
+      <div class="activity-content">
+        <div class="activity-title">Reading ${day.sessions > 1 ? 'Sessions' : 'Session'}</div>
+        <div class="activity-desc">Read ${formatNumber(finite(day.wordsRead))} words at ${Math.round(finite(day.avgWPM))} WPM</div>
+      </div>
+      <div class="activity-time">${formatDate(day.date)}</div>
+    </div>
+  `).join('');
+}
+
+// Insights derived from the user's own stats and detected weak spots
+async function updateInsights() {
+  try {
+    const [statsData, stored] = await Promise.all([
+      fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`),
+      storageGet(['difficultyTriggers']),
+    ]);
+
+    const stats = (statsData && statsData.stats) || {};
+    const sessions = finite(stats.totalSessions);
+    const words = finite(stats.wordsRead);
+    const wpm = Math.round(finite(stats.wpm));
+    const improvement = Math.round(finite(stats.improvement));
+
+    const key = document.getElementById('insight-key');
+    const progress = document.getElementById('insight-progress');
+    const focus = document.getElementById('insight-focus');
+
+    if (key) {
+      key.textContent = sessions > 0
+        ? `You have logged ${sessions} session${sessions === 1 ? '' : 's'} and ${formatNumber(words)} words at about ${wpm} WPM.`
+        : 'Start a reading session and this fills with your own numbers.';
+    }
+
+    if (progress) {
+      if (sessions >= 2) {
+        if (improvement > 0) {
+          progress.textContent = `Reading speed is up ${improvement}% compared with your early sessions.`;
+        } else if (improvement < 0) {
+          progress.textContent = `Reading speed is ${Math.abs(improvement)}% below your early sessions — try a practice round.`;
+        } else {
+          progress.textContent = 'Your reading speed is holding steady across sessions.';
+        }
+      } else {
+        progress.textContent = 'Complete two sessions to compare early and recent performance.';
+      }
+    }
+
+    if (focus) {
+      const triggers = (stored.difficultyTriggers || []).filter(Boolean);
+      focus.textContent = triggers.length
+        ? `Weak spots from your history: ${triggers.map((t) => String(t).replace(/_/g, ' ')).join(', ')}. They drive your AI practice drills.`
+        : 'Weak spots are detected from your sessions, then drive your AI practice drills.';
+    }
+  } catch (error) {
+    console.error('Failed to load insights:', error);
+  }
 }
 
 // Setup event listeners
 function setupEventListeners() {
-  // Start reading button
-  document.getElementById('start-reading-btn').addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, { type: 'START_TRACKING' });
+  // Start reading button (goes through the service worker so the backend
+  // session starts too, and the page is notified to begin collecting gaze)
+  document.getElementById('start-reading-btn').addEventListener('click', async () => {
+    try {
+      const userId = await getUserId();
+      const response = await chrome.runtime.sendMessage({ type: 'START_TRACKING', userId });
+
+      if (response && response.success) {
+        if (response.tabNotified === false) {
+          showNotification('This page cannot be tracked — open a regular web page', 'info');
+        } else {
+          showNotification('Eye tracking started', 'success');
+        }
+        if (response.calibration === false) {
+          showNotification('Tip: calibrate your eyes to enable difficulty detection', 'info');
+        }
+      } else {
+        showNotification(
+          'Could not start tracking: ' +
+            ((response && (response.error || response.hint)) || 'unknown error'),
+          'error'
+        );
       }
-    });
+    } catch (error) {
+      showNotification('Could not start tracking: ' + error.message, 'error');
+    }
   });
   
   // Export button
@@ -400,7 +650,8 @@ function setupEventListeners() {
   document.getElementById('refresh-data-btn').addEventListener('click', () => {
     loadStats();
     loadSessions();
-    generateHeatmap();
+    loadAnalytics();
+    updateInsights();
   });
   
   // New practice button
@@ -437,12 +688,32 @@ function setupEventListeners() {
   document.getElementById('reset-settings-btn').addEventListener('click', resetSettings);
   
   // Calibrate button
-  document.getElementById('calibrate-btn').addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, { type: 'START_CALIBRATION' });
+  document.getElementById('calibrate-btn').addEventListener('click', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) {
+        showNotification('Calibration failed: no active tab', 'error');
+        return;
       }
-    });
+
+      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'START_CALIBRATION',
+      });
+
+      if (response && response.success) {
+        showNotification('Calibration complete!', 'success');
+      } else {
+        showNotification(
+          'Calibration failed: ' +
+            ((response && response.error) || 'content script unreachable — reload the page'),
+          'error'
+        );
+      }
+    } catch (error) {
+      showNotification('Calibration failed: ' + error.message, 'error');
+    }
   });
   
   // Session search

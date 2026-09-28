@@ -2,9 +2,25 @@
 # Handles baseline calculation, real-time metrics, and difficulty scoring
 
 import numpy as np
+import math
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 import re
+
+
+def _finite_mean(values, default=0.0):
+    """Mean over finite numbers only — tolerates None/garbage entries."""
+    numbers = []
+    for value in values:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            numbers.append(number)
+    if not numbers:
+        return float(default)
+    return float(sum(numbers) / len(numbers))
 
 @dataclass
 class ReadingBaseline:
@@ -258,8 +274,8 @@ class AlgorithmEngine:
         
         # Check for common patterns
         for session in sessions:
-            difficulty_scores = session.get('difficultyScores', [])
-            avg_difficulty = np.mean(difficulty_scores) if difficulty_scores else 0
+            difficulty_scores = session.get('difficultyScores') or []
+            avg_difficulty = _finite_mean(difficulty_scores)
             
             if avg_difficulty > 60:
                 weak_spots.append('high_difficulty')

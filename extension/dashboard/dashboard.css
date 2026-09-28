@@ -733,3 +733,11 @@ input:checked + .toggle-slider:before {
     grid-column: span 1;
   }
 }
+
+/* "Sample data" captions shown until real sessions exist */
+.chart-note {
+  margin: -4px 0 20px;
+  font-size: 12px;
+  color: #8892a4;
+  font-style: italic;
+}

@@ -146,7 +146,7 @@ def stop_tracking():
             'sessionSummary': {
                 'duration': session['duration'],
                 'wordsRead': session['wordsRead'],
-                'avgDifficulty': np.mean(session['difficultyScores']) if session['difficultyScores'] else 0,
+                'avgDifficulty': data_manager._safe_mean(session['difficultyScores']),
             }
         })
     except Exception as e:
@@ -264,24 +264,37 @@ def get_assistance():
 
 @app.route('/api/llm/practice', methods=['POST'])
 def generate_practice():
-    """Generate personalized practice passage"""
+    """Generate personalized practice passages (legacy route).
+
+    Kept for compatibility: returns the same collection as
+    /api/practice/generate, plus a single `practice` entry.
+    """
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         user_id = data.get('userId')
-        difficulty_triggers = data.get('difficultyTriggers')
-        
-        # Get user profile
+        difficulty_triggers = data.get('difficultyTriggers') or []
+
         user_profile = data_manager.get_user_profile(user_id) if user_id else None
-        
-        # Generate practice passage
-        practice = llm_service.generate_practice_passage(
-            difficulty_triggers=difficulty_triggers,
-            user_profile=user_profile
+        user_data = data_manager.get_user_data(user_id) if user_id else {}
+
+        weak_spots = difficulty_triggers or algorithm_engine.analyze_weak_spots(user_data)
+
+        raw_level = (user_profile or {}).get('gradeLevel') or (user_data or {}).get('gradeLevel', 8)
+        try:
+            user_level = int(raw_level)
+        except (TypeError, ValueError):
+            user_level = 8
+
+        passages = llm_service.generate_practice_passages(
+            weak_spots=weak_spots,
+            user_level=user_level,
         )
-        
+
         return jsonify({
             'success': True,
-            'practice': practice
+            'practice': passages[0] if passages else None,
+            'passages': passages,
+            'weakSpots': weak_spots,
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -492,7 +505,9 @@ def get_improvement_data(user_id):
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    debug = os.environ.get('FLASK_DEBUG', 'True').lower() == 'true'
+    # Off by default: debug mode restarts on file changes and exposes the
+    # Werkzeug debugger on 0.0.0.0. Set FLASK_DEBUG=True while developing.
+    debug = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
     
     print(f"Starting Gaze-to-Context backend on port {port}")
     app.run(host='0.0.0.0', port=port, debug=debug)

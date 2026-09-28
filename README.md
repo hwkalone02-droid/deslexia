@@ -10,7 +10,8 @@ Gaze-to-Context is an innovative browser extension that analyzes micro-behaviors
 - **Personalized Baseline**: Establishes individual reading signatures during calibration
 - **AI-Powered Assistance**: GPT-4/Claude integration for contextual help when you struggle
 - **True WebXR AR Practice**: Words anchored to real-world surfaces via WebXR hit-testing (camera-passthrough fallback); AI decides every word's font, size, colour and spacing as a surprise test
-- **Progress Dashboard**: Beautiful visualizations with Chart.js analytics
+- **Progress Dashboard**: Chart.js visualisations fed by your real sessions — weekly WPM trend, difficulty distribution, heatmap, activity and insights. Charts show clearly-labelled sample data until your first session lands.
+- **Live Side Panel**: real-time WPM / words / regressions / difficulty from the running session, plus one-click actions
 - **Chrome Extension**: Seamless integration with any webpage
 
 ## 📁 Project Structure
@@ -19,10 +20,11 @@ Gaze-to-Context is an innovative browser extension that analyzes micro-behaviors
 dislex_free/
 ├── extension/                    # Chrome Extension (Manifest V3)
 │   ├── manifest.json            # Extension manifest
+│   ├── icons/                   # Extension icons (16/48/128)
 │   ├── lib/                     # Vendored WebGazer eye tracking + Chart.js (MV3 CSP blocks CDN scripts)
 │   ├── src/
-│   │   ├── background/          # Service worker
-│   │   ├── content/             # Content scripts
+│   │   ├── background/          # Service worker (API calls, alarms, tab messaging)
+│   │   ├── content/             # Eyetracking content script + content-styles.css
 │   │   └── shared/              # Shared practice engine (weak words, levels)
 │   ├── popup/                   # Extension popup
 │   ├── sidepanel/               # Side panel UI
@@ -35,8 +37,9 @@ dislex_free/
 │   ├── algorithm_engine.py      # Difficulty detection
 │   ├── kalman_filter.py         # Gaze smoothing
 │   ├── llm_service.py           # AI integration
-│   ├── data_manager.py          # Data storage
-│   └── requirements.txt         # Python dependencies
+│   ├── data_manager.py          # Data storage (+ local JSON persistence)
+│   ├── requirements.txt         # Python dependencies
+│   └── test_app.py              # Backend test suite (unittest)
 └── README.md
 ```
 
@@ -96,10 +99,18 @@ card, then reload any open pages.
 ### First Use
 
 1. Start the backend (`python app.py`) and load the extension
-2. Click the extension icon and complete calibration (allow camera access)
-3. Browse any webpage - the extension will start tracking
-4. When you struggle, AI assistance appears automatically
-5. Check your progress in the dashboard
+2. Click the extension icon → **Start Tracking** (allow camera access)
+3. Click **Calibrate Eyes** and keep reading the page for a few seconds —
+   the extension collects gaze samples, posts them to
+   `/api/calibration/calibrate` and stores your personal baseline
+4. Browse any webpage — difficulty detection runs every 2 seconds once a
+   baseline exists (the popup tells you if you have not calibrated yet)
+5. When you struggle, AI assistance appears automatically
+6. Check your progress in the dashboard
+
+> Calibration, tracking start/stop and the dashboard all report failures in
+> the UI (backend down, page without a content script, camera denied) instead
+> of failing silently.
 
 ### Testing the WebXR AR path on desktop
 
@@ -117,6 +128,20 @@ On AR-capable devices the same button starts `immersive-ar` with real surface
 hit-testing and world-anchored words. Eye tracking runs from the vendored
 `extension/lib/webgazer.js` (the MV3 extension CSP blocks remote scripts).
 
+## 🧪 Tests
+
+The backend ships a `unittest` suite covering the API routes and the
+algorithm edge cases that have bitten before (invalid `NaN` JSON, stats
+without a profile, the `/api/llm/practice` 500, data surviving a restart):
+
+```bash
+cd backend
+python -m unittest -v          # or: python -m unittest discover -s backend -p "test_*.py" -v
+```
+
+The extension has no automated tests — after changing extension code, reload
+it from `chrome://extensions/` and reload the open pages.
+
 ## 🔧 Configuration
 
 ### Environment Variables
@@ -124,16 +149,23 @@ hit-testing and world-anchored words. Eye tracking runs from the vendored
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | Backend server port | 5000 |
-| `FLASK_DEBUG` | Flask debug mode | true |
+| `FLASK_DEBUG` | Flask debug auto-reload (dev only) | false |
 | `LLM_PROVIDER` | Preferred LLM provider (`openai` or `anthropic`) | `openai` |
 | `OPENAI_API_KEY` | OpenAI API key for GPT-4 | - |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude | - |
 | `USE_FIRESTORE` | Enable Firebase Firestore | false |
 | `FIREBASE_CREDENTIALS` | Path to Firebase credentials JSON | - |
+| `DATA_STORE_PATH` | Local JSON store for baselines/sessions | `backend/data_store.json` |
+
+Privacy toggles (local storage, anonymous analytics, export/delete) live in
+the extension's **Settings → Privacy** section — they are extension settings,
+not backend environment variables.
 
 ### Extension Settings
 
-Access settings via the extension popup or side panel:
+Access settings via the extension popup, or open the side panel with
+**Open Side Panel** in the popup footer (Chrome 114+; the toolbar icon opens
+the popup, so the panel has its own launcher):
 
 - **Reading Mode**: Font size, family, line/word/letter spacing, colors, dyslexia-friendly preset
 - **AI Practice**: AR AI practice launcher, passage practice
@@ -760,6 +792,8 @@ Raw Gaze Data (60fps)
 
 - All eye-tracking data processed locally
 - No video storage (only gaze coordinates)
+- Baselines and reading history are stored in `backend/data_store.json`
+  (delete that file to reset); they survive backend restarts
 - Optional cloud sync via Firebase Firestore (off by default)
 - Local-storage-only and anonymous-analytics toggles in Settings
 - Export or delete all stored data from the Settings page

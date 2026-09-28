@@ -135,6 +135,10 @@
           </div>
         </div>
 
+        <p class="chart-note" id="chart-data-note" hidden>
+          Showing sample data — complete a reading session and your own numbers appear here.
+        </p>
+
         <!-- Activity Feed -->
         <div class="activity-card">
           <div class="activity-header">
@@ -192,6 +196,9 @@
           <div class="heatmap-container" id="heatmap-container">
             <!-- Heatmap will be generated here -->
           </div>
+          <p class="chart-note" id="heatmap-note" hidden>
+            Sample heatmap — your real reading-speed history appears after your first session.
+          </p>
         </div>
 
         <!-- Reading Sessions Table -->
@@ -327,7 +334,7 @@
             <div class="insight-icon">💡</div>
             <div class="insight-content">
               <h4>Key Insight</h4>
-              <p>Your reading speed improves significantly in the morning. Consider scheduling practice sessions before noon.</p>
+              <p id="insight-key">Start a reading session and this fills with your own numbers.</p>
             </div>
           </div>
           
@@ -335,7 +342,7 @@
             <div class="insight-icon">📊</div>
             <div class="insight-content">
               <h4>Progress Update</h4>
-              <p>You've improved your reading speed by 15% over the past month. Keep up the great work!</p>
+              <p id="insight-progress">Complete two sessions to compare early and recent performance.</p>
             </div>
           </div>
           
@@ -343,7 +350,7 @@
             <div class="insight-icon">🎯</div>
             <div class="insight-content">
               <h4>Focus Area</h4>
-              <p>Scientific vocabulary appears to be your biggest challenge. Try practicing with science articles.</p>
+              <p id="insight-focus">Weak spots are detected from your sessions, then drive the AI practice drills.</p>
             </div>
           </div>
         </div>

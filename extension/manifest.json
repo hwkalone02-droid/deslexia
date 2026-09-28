@@ -8,8 +8,8 @@
     "activeTab",
     "storage",
     "tabs",
-    "webcam",
-    "identity"
+    "alarms",
+    "sidePanel"
   ],
   "host_permissions": [
     "http://localhost:5000/*",

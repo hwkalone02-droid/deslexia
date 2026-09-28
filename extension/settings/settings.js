@@ -160,12 +160,32 @@ function setupEventListeners() {
   });
   
   // Recalibrate button
-  document.getElementById('recalibrate-btn').addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, { type: 'START_CALIBRATION' });
+  document.getElementById('recalibrate-btn').addEventListener('click', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) {
+        showNotification('Calibration failed: no active tab', 'error');
+        return;
       }
-    });
+
+      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
+
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'START_CALIBRATION',
+      });
+
+      if (response && response.success) {
+        showNotification('Calibration complete!', 'success');
+      } else {
+        showNotification(
+          'Calibration failed: ' +
+            ((response && response.error) || 'content script unreachable — reload the page'),
+          'error'
+        );
+      }
+    } catch (error) {
+      showNotification('Calibration failed: ' + error.message, 'error');
+    }
   });
   
   // Export button

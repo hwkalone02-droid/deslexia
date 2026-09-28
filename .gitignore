@@ -8,6 +8,10 @@ venv/
 # Secrets / local config (keep .env.example)
 .env
 
+# Local backend data store (created at runtime)
+backend/data_store.json
+backend/data_store.json.tmp
+
 # Node (if tooling is added later)
 node_modules/
 
