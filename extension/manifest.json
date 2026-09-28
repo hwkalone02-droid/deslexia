@@ -43,9 +43,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/content/injected/*.js",
-        "lib/*",
-        "assets/*"
+        "lib/*"
       ],
       "matches": ["<all_urls>"]
     }

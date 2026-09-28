@@ -19,7 +19,7 @@ Gaze-to-Context is an innovative browser extension that analyzes micro-behaviors
 dislex_free/
 ├── extension/                    # Chrome Extension (Manifest V3)
 │   ├── manifest.json            # Extension manifest
-│   ├── lib/                     # Vendored WebGazer eye tracking
+│   ├── lib/                     # Vendored WebGazer eye tracking + Chart.js (MV3 CSP blocks CDN scripts)
 │   ├── src/
 │   │   ├── background/          # Service worker
 │   │   ├── content/             # Content scripts
