@@ -3,6 +3,8 @@
 
 (function() {
   'use strict';
+  if (window.__g2cContentLoaded) return;
+  window.__g2cContentLoaded = true;
 
   // Configuration
   const CONFIG = {
@@ -23,13 +25,22 @@
     gazeData: [],
     fixationHistory: [],
     currentWord: null,
+    currentSentence: '',
+    currentElement: null,
     readingStartTime: null,
     wordsRead: 0,
+    regressions: 0,
     difficultyScore: 0,
     difficultyScores: [],
     assistanceVisible: false,
     userId: null,
     baseline: null,
+    gazeSource: 'pointer', // 'webcam' | 'pointer'
+    eyeTrackerActive: false,
+    lastPointerPoint: null,
+    pointerListenerAttached: false,
+    lastAutoAssistTime: 0,
+    settings: {},
   };
 
   // Handle for the 2-second difficulty loop (cleared on stop)
@@ -49,6 +60,7 @@
     // Create overlay elements
     createAssistanceOverlay();
     createReadingModeStyles();
+    createStatusPill();
     
     // Listen for messages from background
     chrome.runtime.onMessage.addListener(handleMessage);
@@ -56,15 +68,38 @@
     // Apply saved adaptive-reading styles to this page (works with or without tracking)
     applyStoredReadingMode();
     
-    // Re-apply styles in every open tab whenever settings change
+    // Re-apply styles and sync tracking state in every open tab whenever storage changes
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes.settings) {
-        applyReadingSettings(changes.settings.newValue || {});
+      if (area !== 'local') return;
+      if (changes.settings) {
+        state.settings = changes.settings.newValue || {};
+        applyReadingSettings(state.settings);
+        if (window.EyeTracker && state.eyeTrackerActive) {
+          window.EyeTracker.setPreviewVisible(Boolean(state.settings.showCamera));
+        }
+      }
+      if (changes.userState) {
+        const next = changes.userState.newValue || {};
+        state.baseline = next.baseline || state.baseline;
+        state.isCalibrated = Boolean(next.calibrationComplete || state.baseline);
+        if (next.isTracking && !state.isTracking) {
+          startTracking();
+        } else if (!next.isTracking && state.isTracking) {
+          stopTracking({ skipSave: false });
+        }
+      }
+    });
+
+    // Save reading progress if the user navigates away or closes the tab
+    window.addEventListener('pagehide', () => {
+      if (state.isTracking && state.wordsRead >= 3) {
+        saveSessionData();
       }
     });
     
     // Check if tracking should be active (and restore a previous calibration)
-    chrome.storage.local.get(['userState'], (result) => {
+    chrome.storage.local.get(['userState', 'settings'], (result) => {
+      state.settings = result.settings || {};
       if (result.userState && result.userState.isTracking) {
         state.userId = state.userId || result.userState.userId;
         state.baseline = result.userState.baseline || null;
@@ -114,6 +149,80 @@
     overlay.querySelector('.gaze-context-close').addEventListener('click', () => {
       hideAssistance();
     });
+  }
+
+  // Subtle floating status pill shown while tracking is active on any website
+  function createStatusPill() {
+    if (document.getElementById('gaze-context-status-pill')) return;
+    const pill = document.createElement('div');
+    pill.id = 'gaze-context-status-pill';
+    pill.className = 'gaze-context-hidden';
+    pill.style.cssText = `
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      z-index: 2147483645;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(99, 102, 241, 0.55);
+    `;
+
+    const dot = document.createElement('span');
+    dot.style.cssText = 'width:8px;height:8px;border-radius:50%;background:#10b981;flex-shrink:0;';
+
+    const label = document.createElement('span');
+    label.id = 'gaze-context-pill-text';
+    label.textContent = 'Tracking active';
+
+    const helpBtn = document.createElement('button');
+    helpBtn.type = 'button';
+    helpBtn.textContent = 'Help';
+    helpBtn.style.cssText = 'border:none;border-radius:999px;background:#4f46e5;color:#fff;font-size:11px;font-weight:600;padding:3px 9px;cursor:pointer;';
+    helpBtn.addEventListener('click', () => triggerIntervention(true));
+
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.title = 'Stop tracking on all websites';
+    stopBtn.textContent = '×';
+    stopBtn.style.cssText = 'border:none;background:none;color:#cbd5e1;font-size:15px;line-height:1;padding:0 2px;cursor:pointer;';
+    stopBtn.addEventListener('click', () => {
+      stopTracking();
+      try {
+        const res = chrome.runtime.sendMessage({ type: 'STOP_TRACKING', userId: state.userId });
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch { /* ignore */ }
+    });
+
+    pill.appendChild(dot);
+    pill.appendChild(label);
+    pill.appendChild(helpBtn);
+    pill.appendChild(stopBtn);
+    (document.body || document.documentElement).appendChild(pill);
+  }
+
+  function updateStatusPill(metrics) {
+    const pill = document.getElementById('gaze-context-status-pill');
+    const text = document.getElementById('gaze-context-pill-text');
+    if (!pill || !text) return;
+    if (!state.isTracking) {
+      pill.classList.add('gaze-context-hidden');
+      return;
+    }
+    pill.classList.remove('gaze-context-hidden');
+    const modeLabel = state.gazeSource === 'webcam' ? 'Eyes' : 'Gaze';
+    const wpm = Math.round(metrics?.wpm || 0);
+    const diff = Math.round(state.difficultyScore || 0);
+    text.textContent = `${modeLabel} · ${wpm} WPM · ${diff}%`;
   }
 
   // Create reading mode styles
@@ -227,8 +336,13 @@
   // Handle messages from background
   function handleMessage(message, sender, sendResponse) {
     switch (message.type) {
+      case 'PING':
+        sendResponse({ ok: true, isTracking: state.isTracking });
+        break;
       case 'TRACKING_STARTED':
-        state.isCalibrated = message.calibration;
+        state.isCalibrated = Boolean(message.calibration || state.baseline);
+        if (message.baseline) state.baseline = message.baseline;
+        if (message.userId) state.userId = message.userId;
         startTracking();
         sendResponse({ success: true });
         break;
@@ -241,19 +355,20 @@
         sendResponse({ success: true });
         break;
       case 'START_TRACKING':
-        // Dashboard / other pages target the tab directly
-        state.userId = state.userId || 'anonymous';
+        state.userId = message.userId || state.userId || 'anonymous';
         startTracking();
         sendResponse({ success: true });
         break;
       case 'START_CALIBRATION':
-        // Async: waits for gaze samples, then posts them to the backend
         startCalibration(sendResponse);
         return true;
       case 'UPDATE_SETTINGS':
-        // Merge with stored settings so partial messages (e.g. reading-mode toggle) work
         chrome.storage.local.get(['settings'], (result) => {
-          applyReadingSettings({ ...(result.settings || {}), ...(message.settings || {}) });
+          state.settings = { ...(result.settings || {}), ...(message.settings || {}) };
+          applyReadingSettings(state.settings);
+          if (window.EyeTracker && state.eyeTrackerActive) {
+            window.EyeTracker.setPreviewVisible(Boolean(state.settings.showCamera));
+          }
         });
         sendResponse({ success: true });
         break;
@@ -262,88 +377,86 @@
     }
   }
 
-  // Start eye tracking
+  // Start tracking on any website (tries webcam iris tracker first, seamlessly
+  // falls back to 60fps Kalman-filtered Pointer Gaze if camera or CDN is blocked)
   function startTracking() {
     if (state.isTracking) return;
-    
+
     state.isTracking = true;
     state.readingStartTime = Date.now();
-
-    // New session → fresh gaze buffer and score history (calibration collects
-    // from this buffer, so stale points from a previous session are dropped)
+    state.wordsRead = 0;
+    state.regressions = 0;
     state.gazeData = [];
+    state.fixationHistory = [];
     state.difficultyScores = [];
-    
-    // Inject WebGazer if not already loaded
-    if (!window.webgazer) {
-      injectWebGazer();
-    }
-    
-    // Start gaze data collection
+
+    createStatusPill();
+    updateStatusPill({ wpm: 0 });
+
+    // Always attach Pointer Gaze fallback so tracking works on 100% of websites
+    attachPointerTracking();
+
+    // Start webcam iris tracking in isolated world when EyeTracker is loaded
     startGazeCollection();
-    
-    // Start difficulty monitoring
+
+    // Start 2-second difficulty & stats monitoring immediately
     startDifficultyMonitoring();
-    
-    // Apply reading mode
+
+    // Apply reading mode preferences on this website
     chrome.storage.local.get(['settings', 'userState'], (result) => {
       const saved = result.settings ||
         (result.userState && result.userState.settings) || null;
       if (saved) {
+        state.settings = saved;
         applyReadingSettings(saved);
+        if (window.EyeTracker && state.eyeTrackerActive) {
+          window.EyeTracker.setPreviewVisible(Boolean(saved.showCamera));
+        }
       }
     });
   }
 
-  // Inject WebGazer.js — vendored inside the extension so strict page
-  // CSPs can't block it (remote CDN scripts are frequently rejected)
-  function injectWebGazer() {
-    const script = document.createElement('script');
-    script.src = chrome.runtime.getURL('lib/eye-tracker.js');
-    script.onerror = () => {
-      script.onerror = null;
-      console.warn('Gaze-to-Context: failed to load bundled eye-tracker.js');
-    };
-    script.onload = () => {
-      window.webgazer.setGazeListener((data, timestamp) => {
-        if (data && state.isTracking) {
-          processGazeData(data, timestamp);
-        }
-      }).begin();
-
-      // Hide video feed
-      hideGazerVideo();
-    };
-    document.head.appendChild(script);
+  function onPointerMove(e) {
+    if (!state.isTracking) return;
+    state.lastPointerPoint = { x: e.clientX, y: e.clientY, timestamp: Date.now() };
+    if (state.gazeSource === 'pointer') {
+      processGazeData(state.lastPointerPoint, state.lastPointerPoint.timestamp);
+    }
   }
 
-  // Hide the WebGazer camera preview (the extension never shows the video)
-  function hideGazerVideo() {
-    const video = document.getElementById('webgazerVideoFeed');
-    if (video) video.style.display = 'none';
+  function attachPointerTracking() {
+    if (state.pointerListenerAttached) return;
+    state.pointerListenerAttached = true;
+    window.addEventListener('mousemove', onPointerMove, { passive: true });
   }
 
-  // (Re)attach the gaze listener for the current session. WebGazer itself is
-  // injected once by injectWebGazer(); this wires the callback and restarts
-  // the camera pipeline when tracking is toggled off and back on.
-  function startGazeCollection() {
-    if (!window.webgazer) {
-      // Still loading → injectWebGazer()'s onload handler wires it up
+  async function startGazeCollection() {
+    const tracker = window.EyeTracker;
+    if (!tracker) {
+      state.gazeSource = 'pointer';
       return;
     }
 
     try {
-      window.webgazer.setGazeListener((data, timestamp) => {
-        if (data && state.isTracking) {
-          processGazeData(data, timestamp);
+      tracker.onGaze((data, timestamp) => {
+        if (data && state.isTracking && state.gazeSource === 'webcam') {
+          processGazeData(data, timestamp || Date.now());
         }
       });
-      if (typeof window.webgazer.begin === 'function') {
-        window.webgazer.begin();
+      tracker.setPreviewVisible(Boolean(state.settings && state.settings.showCamera));
+      await tracker.begin();
+      if (state.isTracking) {
+        state.eyeTrackerActive = true;
+        state.gazeSource = 'webcam';
+        updateStatusPill(calculateReadingMetrics());
+      } else {
+        tracker.pause();
       }
-      hideGazerVideo();
-    } catch (e) {
-      console.warn('Gaze-to-Context: gaze collection not ready yet', e);
+    } catch {
+      // Camera denied or site/MV3 CSP blocked MediaPipe module -> stay on Pointer Gaze seamlessly
+      state.eyeTrackerActive = false;
+      state.gazeSource = 'pointer';
+      updateStatusPill(calculateReadingMetrics());
     }
   }
 
@@ -443,33 +556,74 @@
     }
   }
 
-  // Map gaze to text elements
+  // Map gaze coordinates to exact word and sentence on any website
   function mapGazeToText(gazePoint) {
     const element = document.elementFromPoint(gazePoint.x, gazePoint.y);
-    
-    if (element && element.textContent) {
-      const text = element.textContent.trim();
-      const word = getWordAtPosition(element, gazePoint.x, gazePoint.y);
-      
-      if (word && word !== state.currentWord) {
-        state.currentWord = word;
-        state.wordsRead++;
-      }
+    if (!element || isReadingModeUI(element)) return;
+
+    const info = getWordAndSentenceAtPoint(gazePoint.x, gazePoint.y, element);
+    if (info.word && info.word !== state.currentWord) {
+      state.currentWord = info.word;
+      state.wordsRead++;
+    }
+    if (info.sentence) {
+      state.currentSentence = info.sentence;
+      state.currentElement = info.element || element;
     }
   }
 
-  // Get word at position
-  function getWordAtPosition(element, x, y) {
-    if (element.nodeType !== Node.TEXT_NODE) {
-      // For element nodes, try to find text content
-      const text = element.textContent;
-      if (text) {
-        // Simple heuristic: return first word
-        const words = text.split(/\s+/);
-        return words[0] || null;
+  // Extract the exact word & surrounding sentence under (x, y) on any webpage
+  function getWordAndSentenceAtPoint(x, y, fallbackEl) {
+    let textNode = null;
+    let offset = 0;
+
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(x, y);
+      if (range && range.startContainer && range.startContainer.nodeType === Node.TEXT_NODE) {
+        textNode = range.startContainer;
+        offset = range.startOffset;
+      }
+    } else if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(x, y);
+      if (pos && pos.offsetNode && pos.offsetNode.nodeType === Node.TEXT_NODE) {
+        textNode = pos.offsetNode;
+        offset = pos.offset;
       }
     }
-    return null;
+
+    if (!textNode || !textNode.textContent) {
+      return { word: null, sentence: '', element: fallbackEl };
+    }
+
+    const full = textNode.textContent;
+    let start = offset;
+    let end = offset;
+    while (start > 0 && /[\w'-]/.test(full[start - 1])) start--;
+    while (end < full.length && /[\w'-]/.test(full[end])) end++;
+    const word = full.slice(start, end).trim() || null;
+
+    const parent = textNode.parentElement && !isReadingModeUI(textNode.parentElement)
+      ? (textNode.parentElement.closest('p, li, blockquote, td, h1, h2, h3, h4, article, section') || textNode.parentElement)
+      : fallbackEl;
+
+    let sentence = '';
+    if (parent && parent.textContent) {
+      const block = parent.textContent.replace(/\s+/g, ' ').trim();
+      if (block.length <= 420) {
+        sentence = block;
+      } else if (word) {
+        const idx = block.indexOf(word);
+        if (idx !== -1) {
+          const before = block.slice(0, idx);
+          const after = block.slice(idx);
+          const sStart = Math.max(before.lastIndexOf('. '), before.lastIndexOf('? '), before.lastIndexOf('! '));
+          const mEnd = after.search(/[.!?]\s|[.!?]$/);
+          sentence = block.slice(sStart === -1 ? Math.max(0, idx - 120) : sStart + 2, mEnd === -1 ? Math.min(block.length, idx + 200) : idx + mEnd + 1).trim();
+        }
+      }
+    }
+
+    return { word, sentence: sentence.slice(0, 400), element: parent };
   }
 
   // Record a word the user is struggling with (used by AR practice mode)
@@ -557,7 +711,7 @@
         sendResponse({
           success: false,
           error: (response && response.error) ||
-            'Backend unreachable — start it with: python app.py',
+            'Backend unreachable — start it with: npm run dev',
         });
       }
     } catch (error) {
@@ -597,48 +751,65 @@
     } catch (e) { /* storage unavailable */ }
   }
 
-  // Start difficulty monitoring
+  // Local fallback score so tracking & live stats still work when backend is offline
+  function computeLocalDifficulty(metrics) {
+    const pbfd = Number(state.baseline?.pbfd || 220);
+    const pbr = Number(state.baseline?.pbr || 0.12);
+    const pbrs = Number(state.baseline?.pbrs || 180);
+    const fixZ = Math.abs((metrics.avgFixationDuration - pbfd) / Math.max(50, pbfd * 0.25));
+    const regZ = Math.abs((metrics.regressionRate - pbr) / 0.1);
+    const spdZ = Math.abs((pbrs - Math.min(metrics.wpm, pbrs * 2)) / 30);
+    return Math.round(Math.min(100, Math.max(0, (0.5 * fixZ + 0.3 * regZ + 0.2 * spdZ) * 20)));
+  }
+
+  // Start difficulty monitoring (runs immediately on every website, calibrated or not)
   function startDifficultyMonitoring() {
     if (monitorInterval) return;
     monitorInterval = setInterval(async () => {
-      if (!state.isTracking || !state.isCalibrated) return;
+      if (!state.isTracking) return;
 
-      // Calculate current metrics
       const metrics = calculateReadingMetrics();
-      
-      // Send to backend for difficulty calculation
+      let score = null;
+
       try {
         const response = await chrome.runtime.sendMessage({
           type: 'GET_DIFFICULTY_SCORE',
-          userId: state.userId,
+          userId: state.userId || 'anonymous',
           gazeData: state.gazeData,
-          textContent: document.body.textContent.substring(0, 5000),
+          textContent: (state.currentSentence || document.body.innerText || '').substring(0, 5000),
         });
-
         if (response && response.difficultyScore !== undefined) {
-          state.difficultyScore = response.difficultyScore;
-
-          // Keep the session history (used by stats, dashboard and improvement)
-          state.difficultyScores.push(Math.round(response.difficultyScore));
-          if (state.difficultyScores.length > 500) state.difficultyScores.shift();
-
-          publishLiveStats(metrics, response.difficultyScore);
-
-          // Remember words the user struggled with for AI practice drills
-          recordDifficultWord(state.currentWord, state.difficultyScore);
-          
-          // Check if intervention is needed
-          if (state.difficultyScore > CONFIG.DIFFICULTY_INTERVENTION) {
-            triggerIntervention();
-          } else if (state.difficultyScore > CONFIG.DIFFICULTY_CONFUSION) {
-            highlightDifficultText();
-          } else if (state.difficultyScore > CONFIG.DIFFICULTY_HIGH) {
-            showSubtleIndicator();
-          }
+          score = Number(response.difficultyScore);
         }
-      } catch (error) {
-        console.error('Difficulty calculation failed:', error);
+      } catch { /* fall through to local scorer */ }
+
+      if (score === null && state.gazeData.length >= 4) {
+        score = computeLocalDifficulty(metrics);
       }
+
+      if (score !== null) {
+        state.difficultyScore = score;
+        state.difficultyScores.push(Math.round(score));
+        if (state.difficultyScores.length > 500) state.difficultyScores.shift();
+
+        recordDifficultWord(state.currentWord, score);
+
+        const aiEnabled = state.settings.autoAssist !== false && state.settings.aiAssistance !== false;
+        const threshold = Number(state.settings.difficultyThreshold || CONFIG.DIFFICULTY_INTERVENTION);
+        const highlightOn = state.settings.highlightText !== false && state.settings.highlight !== false;
+
+        if (score >= Math.max(75, threshold) && aiEnabled && Date.now() - state.lastAutoAssistTime > 12000) {
+          state.lastAutoAssistTime = Date.now();
+          triggerIntervention(false);
+        } else if (score > CONFIG.DIFFICULTY_CONFUSION && highlightOn) {
+          highlightDifficultText();
+        } else if (score > CONFIG.DIFFICULTY_HIGH) {
+          showSubtleIndicator();
+        }
+      }
+
+      publishLiveStats(metrics, state.difficultyScore);
+      updateStatusPill(metrics);
     }, CONFIG.TRACKING_INTERVAL);
   }
 
@@ -679,9 +850,15 @@
     };
   }
 
-  // Trigger AI intervention
-  async function triggerIntervention() {
-    if (state.assistanceVisible) return;
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[ch]));
+  }
+
+  // Trigger AI intervention (manual=true from the floating pill Help button)
+  async function triggerIntervention(manual = false) {
+    if (!manual && state.assistanceVisible) return;
 
     const sentence = getCurrentSentence();
     if (!sentence) return;
@@ -689,58 +866,43 @@
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'GET_AI_ASSISTANCE',
-        userId: state.userId,
-        difficultyScore: state.difficultyScore,
+        userId: state.userId || 'anonymous',
+        difficultyScore: Math.max(state.difficultyScore, manual ? 85 : state.difficultyScore),
         sentence: sentence,
         gazeMetrics: calculateReadingMetrics(),
       });
 
       if (response && response.assistance) {
         showAssistance(response.assistance);
+        return;
       }
-    } catch (error) {
-      console.error('AI assistance failed:', error);
-    }
+    } catch { /* fall through to lightweight local help */ }
+
+    const longWords = [...new Set((sentence.match(/\b[a-zA-Z]{8,}\b/g) || []).slice(0, 4))];
+    showAssistance({
+      simplification: sentence.length > 120 ? sentence.slice(0, 120).trim() + '…' : sentence,
+      terms: longWords.map((w) => ({ word: w, definition: `Key ${w.length}-letter term — break into smaller syllables.` })),
+      contextClue: longWords.length
+        ? `Notice the words around "${longWords[0]}" to infer its meaning.`
+        : 'Read the sentence one clause at a time.',
+      visualSuggestion: 'Try turning on the Dyslexia-Friendly Preset in Settings for wider spacing.',
+    });
   }
 
-  // Get current sentence
+  // Get the sentence currently under gaze (or selected text fallback)
   function getCurrentSentence() {
-    if (!state.currentWord) return null;
-
-    const selection = window.getSelection();
-    if (selection.rangeCount === 0) return null;
-
-    const range = selection.getRangeAt(0);
-    let node = range.startContainer;
-
-    // Find the parent element
-    while (node && node.nodeType !== Node.ELEMENT_NODE) {
-      node = node.parentNode;
+    const sel = window.getSelection();
+    if (sel && sel.toString().trim().length > 5) {
+      return sel.toString().trim().slice(0, 400);
     }
-
-    if (node && node.textContent) {
-      // Get the full text content
-      const text = node.textContent;
-      const wordIndex = text.indexOf(state.currentWord);
-      
-      if (wordIndex !== -1) {
-        // Find sentence boundaries
-        const before = text.substring(0, wordIndex);
-        const after = text.substring(wordIndex);
-        
-        const sentenceStart = before.lastIndexOf('.') + 1;
-        const sentenceEnd = after.indexOf('.') + 1;
-        
-        if (sentenceEnd > 0) {
-          return text.substring(sentenceStart, wordIndex + sentenceEnd).trim();
-        }
-      }
+    if (state.currentSentence && state.currentSentence.length > 5) {
+      return state.currentSentence;
     }
-
-    return null;
+    const p = document.querySelector('article p, main p, p');
+    return p && p.textContent ? p.textContent.replace(/\s+/g, ' ').trim().slice(0, 320) : '';
   }
 
-  // Show assistance overlay
+  // Show assistance overlay safely
   function showAssistance(data) {
     const overlay = document.getElementById('gaze-context-overlay');
     if (!overlay) return;
@@ -750,13 +912,13 @@
       <div class="gaze-context-section">
         <div class="gaze-context-section-title">Difficulty Level</div>
         <div class="gaze-context-difficulty-indicator ${getDifficultyClass(state.difficultyScore)}">
-          ${getDifficultyLabel(state.difficultyScore)}
+          ${escapeHtml(getDifficultyLabel(state.difficultyScore))}
         </div>
       </div>
       
       <div class="gaze-context-section">
         <div class="gaze-context-section-title">Simplified Version</div>
-        <p>${data.simplification || 'No simplification available.'}</p>
+        <p>${escapeHtml(data.simplification || 'No simplification available.')}</p>
       </div>
       
       <div class="gaze-context-section">
@@ -766,12 +928,12 @@
       
       <div class="gaze-context-section">
         <div class="gaze-context-section-title">Context Clue</div>
-        <p>${data.contextClue || 'No context clue available.'}</p>
+        <p>${escapeHtml(data.contextClue || 'No context clue available.')}</p>
       </div>
       
       <div class="gaze-context-section">
         <div class="gaze-context-section-title">Visual Aid</div>
-        <div class="gaze-context-visual">${data.visualSuggestion || 'No visual aid available.'}</div>
+        <div class="gaze-context-visual">${escapeHtml(data.visualSuggestion || 'No visual aid available.')}</div>
       </div>
     `;
 
@@ -788,42 +950,14 @@
     }
   }
 
-  // Highlight difficult text
+  // Highlight difficult text safely across arbitrary websites
   function highlightDifficultText() {
-    // Remove existing highlights
     document.querySelectorAll('.gaze-context-highlight').forEach(el => {
       el.classList.remove('gaze-context-highlight');
     });
 
-    // Find and highlight current sentence
-    const sentence = getCurrentSentence();
-    if (sentence) {
-      const walker = document.createTreeWalker(
-        document.body,
-        NodeFilter.SHOW_TEXT,
-        null,
-        false
-      );
-
-      let node;
-      while (node = walker.nextNode()) {
-        if (node.textContent.includes(sentence.substring(0, 20))) {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          
-          const text = node.textContent;
-          const start = text.indexOf(sentence.substring(0, 20));
-          if (start !== -1) {
-            range.setStart(node, start);
-            range.setEnd(node, start + sentence.length);
-            
-            const span = document.createElement('span');
-            span.className = 'gaze-context-highlight';
-            range.surroundContents(span);
-          }
-          break;
-        }
-      }
+    if (state.currentElement && !isReadingModeUI(state.currentElement)) {
+      state.currentElement.classList.add('gaze-context-highlight');
     }
   }
 
@@ -1086,23 +1220,13 @@
 
   function formatTerms(terms) {
     if (!terms || terms.length === 0) return null;
-    return terms.map(t => `<span class="gaze-context-term">${t.word}</span>: ${t.definition}`).join('<br>');
+    return terms
+      .map((t) => `<span class="gaze-context-term">${escapeHtml(t.word)}</span>: ${escapeHtml(t.definition)}`)
+      .join('<br>');
   }
 
-  // Stop tracking
-  function stopTracking() {
-    state.isTracking = false;
-
-    if (monitorInterval) {
-      clearInterval(monitorInterval);
-      monitorInterval = null;
-    }
-
-    if (window.webgazer) {
-      window.webgazer.end();
-    }
-
-    // Save session data with real, numeric metrics
+  function saveSessionData() {
+    if (state.wordsRead < 1 && state.difficultyScores.length === 0) return;
     const metrics = calculateReadingMetrics();
     const difficultyScores = state.difficultyScores.slice();
     const avgDifficulty = difficultyScores.length
@@ -1114,7 +1238,7 @@
 
     const payload = {
       type: 'SAVE_READING_DATA',
-      userId: state.userId,
+      userId: state.userId || 'anonymous',
       readingData: {
         startTime: state.readingStartTime
           ? new Date(state.readingStartTime).toISOString()
@@ -1127,6 +1251,8 @@
         fixations: state.fixationHistory,
         duration: durationSeconds,
         mode: 'web',
+        title: document.title || window.location.hostname || 'Web Page',
+        url: window.location.href,
       },
     };
 
@@ -1135,7 +1261,30 @@
     try {
       const sent = chrome.runtime.sendMessage(payload);
       if (sent && typeof sent.catch === 'function') sent.catch(() => {});
-    } catch (e) { /* service worker unavailable */ }
+    } catch { /* service worker unavailable */ }
+  }
+
+  // Stop tracking
+  function stopTracking(options = {}) {
+    if (!state.isTracking) return;
+    state.isTracking = false;
+
+    if (monitorInterval) {
+      clearInterval(monitorInterval);
+      monitorInterval = null;
+    }
+
+    if (window.EyeTracker && state.eyeTrackerActive) {
+      try { window.EyeTracker.pause(); } catch { /* ignore */ }
+      state.eyeTrackerActive = false;
+    } else if (window.webgazer) {
+      try { window.webgazer.pause(); } catch { /* ignore */ }
+    }
+
+    updateStatusPill({ wpm: 0 });
+    if (!options.skipSave) {
+      saveSessionData();
+    }
   }
 
   // Initialize when DOM is ready

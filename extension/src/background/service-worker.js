@@ -1,22 +1,23 @@
 // Gaze-to-Context Background Service Worker
-// Handles API calls, state management, and communication between components
+// Handles cross-website tracking, dynamic tab injection, API proxying (avoiding
+// HTTPS->HTTP mixed-content blocks on third-party websites), and state sync.
 
-const API_BASE_URL = 'http://localhost:5000';
+const DEFAULT_API_BASE_URL = 'http://localhost:3000';
 const SYNC_ALARM = 'gaze-context-sync';
-const BACKEND_HINT = 'Backend unreachable — start it with: python app.py';
+const BACKEND_HINT = 'Backend unreachable — start it with: npm run dev';
 
 // State management
 let userState = {
   isTracking: false,
   calibrationComplete: false,
-  userId: null,
-  currentTab: null,
+  userId: 'anonymous',
+  baseline: null,
 };
 
 const DEFAULT_USER_STATE = {
   isTracking: false,
   calibrationComplete: false,
-  userId: null,
+  userId: 'anonymous',
   baseline: null,
   settings: {
     fontSize: 18,
@@ -27,8 +28,12 @@ const DEFAULT_USER_STATE = {
     backgroundColor: '#f5f5dc',
     textColor: '#333333',
     readingMode: true,
-    interventionEnabled: true,
-    highlightEnabled: true,
+    aiAssistance: true,
+    autoAssist: true,
+    highlight: true,
+    highlightText: true,
+    showCamera: false,
+    difficultyThreshold: 75,
     arModeEnabled: false,
   },
 };
@@ -37,7 +42,7 @@ function storageGet(keys) {
   return new Promise((resolve) => {
     try {
       chrome.storage.local.get(keys, (result) => resolve(result || {}));
-    } catch (e) {
+    } catch {
       resolve({});
     }
   });
@@ -47,15 +52,23 @@ function storageSet(items) {
   return new Promise((resolve) => {
     try {
       chrome.storage.local.set(items, resolve);
-    } catch (e) {
+    } catch {
       resolve();
     }
   });
 }
 
-// Seed defaults, but never wipe data the user already has (updates re-run onInstalled)
+async function getApiBaseUrl() {
+  const stored = await storageGet(['apiBaseUrl']);
+  const custom = stored.apiBaseUrl;
+  if (typeof custom === 'string' && /^https?:\/\//i.test(custom.trim())) {
+    return custom.trim().replace(/\/+$/, '');
+  }
+  return DEFAULT_API_BASE_URL;
+}
+
 function mergeDefaults(defaults, stored) {
-  const base = (stored && typeof stored === 'object') ? stored : {};
+  const base = stored && typeof stored === 'object' ? stored : {};
   return {
     ...defaults,
     ...base,
@@ -63,61 +76,96 @@ function mergeDefaults(defaults, stored) {
   };
 }
 
-// MV3 suspends the service worker regularly — rehydrate state on every wake
-// so sync/tracking checks keep working after Chrome restarts the worker.
-storageGet(['userState']).then((stored) => {
-  if (stored.userState) {
-    userState = { ...userState, ...stored.userState };
-  }
-}).catch(() => {});
-
-// Which tab should receive tracking messages? Messages sent from the popup,
-// side panel or dashboard have no sender.tab (only content scripts do).
-async function resolveTargetTab(message, sender) {
-  if (sender && sender.tab && sender.tab.id != null) return sender.tab;
-
-  if (message && message.tabId != null) {
-    try {
-      return await chrome.tabs.get(message.tabId);
-    } catch (e) { /* fall through */ }
-  }
-
-  const queries = [
-    { active: true, lastFocusedWindow: true },
-    { active: true },
-  ];
-
-  for (const query of queries) {
-    try {
-      const tabs = await chrome.tabs.query(query);
-      if (tabs && tabs[0]) return tabs[0];
-    } catch (e) { /* try next */ }
-  }
-  return null;
+function isTrackableUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url);
 }
 
-// Best-effort message to the page's content script
-async function notifyTab(message, sender, extra) {
-  const tab = await resolveTargetTab(message, sender);
-  if (!tab) return false;
+function updateActionBadge(isTracking) {
   try {
-    await chrome.tabs.sendMessage(tab.id, { ...message, ...(extra || {}) });
+    if (!chrome.action || !chrome.action.setBadgeText) return;
+    if (isTracking) {
+      chrome.action.setBadgeText({ text: 'ON' });
+      chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
+    } else {
+      chrome.action.setBadgeText({ text: '' });
+    }
+  } catch { /* ignore */ }
+}
+
+async function hydrateState() {
+  const stored = await storageGet(['userState']);
+  if (stored.userState) {
+    userState = { ...userState, ...stored.userState };
+    updateActionBadge(userState.isTracking);
+  }
+}
+
+hydrateState().catch(() => {});
+
+// Ensure content script + CSS are present on an open http(s) tab
+async function ensureContentScript(tabId) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'PING' });
     return true;
-  } catch (e) {
-    // No content script in this tab (chrome:// pages, PDFs, ...)
-    console.warn('Gaze-to-Context: could not reach tab', tab.id, e.message);
+  } catch {
+    if (!chrome.scripting) return false;
+    try {
+      await chrome.scripting.insertCSS({
+        target: { tabId, allFrames: false },
+        files: ['src/content/content-styles.css'],
+      });
+    } catch { /* ignore CSS injection failure */ }
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: false },
+        files: ['lib/eye-tracker.js', 'src/content/eyetracking-content.js'],
+      });
+      return true;
+    } catch (err) {
+      console.warn('Gaze-to-Context: cannot inject into tab', tabId, err?.message || err);
+      return false;
+    }
+  }
+}
+
+async function sendMessageToTab(tabId, message) {
+  const ready = await ensureContentScript(tabId);
+  if (!ready) return false;
+  try {
+    await chrome.tabs.sendMessage(tabId, message);
+    return true;
+  } catch {
     return false;
   }
 }
 
-// Initialize extension
-chrome.runtime.onInstalled.addListener(async () => {
-  console.log('Gaze-to-Context extension installed');
-
+// Broadcast a message to EVERY open website tab (http/https)
+async function broadcastToAllTabs(message) {
+  let tabs = [];
   try {
-    const stored = await storageGet(['userState', 'readingData', 'practiceData']);
+    tabs = await chrome.tabs.query({});
+  } catch {
+    return { total: 0, notified: 0 };
+  }
+  const webTabs = tabs.filter((t) => t.id != null && isTrackableUrl(t.url));
+  let notified = 0;
+  await Promise.all(
+    webTabs.map(async (tab) => {
+      const ok = await sendMessageToTab(tab.id, message);
+      if (ok) notified += 1;
+    })
+  );
+  return { total: webTabs.length, notified };
+}
+
+// Initialize extension & seed defaults
+chrome.runtime.onInstalled.addListener(async () => {
+  try {
+    const stored = await storageGet(['userState', 'readingData', 'practiceData', 'settings']);
+    const mergedUserState = mergeDefaults(DEFAULT_USER_STATE, stored.userState);
     await storageSet({
-      userState: mergeDefaults(DEFAULT_USER_STATE, stored.userState),
+      userState: mergedUserState,
+      settings: { ...DEFAULT_USER_STATE.settings, ...(stored.settings || {}) },
       readingData: mergeDefaults(
         { sessions: [], totalWordsRead: 0, averageWPM: 0 },
         stored.readingData
@@ -127,11 +175,12 @@ chrome.runtime.onInstalled.addListener(async () => {
         stored.practiceData
       ),
     });
+    userState = mergedUserState;
+    updateActionBadge(userState.isTracking);
   } catch (e) {
     console.warn('Gaze-to-Context: could not seed storage', e);
   }
 
-  // Alarms survive MV3 service-worker suspension (setInterval does not)
   try {
     chrome.alarms.create(SYNC_ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
   } catch (e) {
@@ -139,16 +188,51 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
+chrome.runtime.onStartup.addListener(() => {
+  hydrateState().catch(() => {});
+});
+
+// Auto-track every website navigated to or loaded while tracking is ON
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !isTrackableUrl(tab?.url)) return;
+  await hydrateState();
+  if (!userState.isTracking) return;
+
+  await sendMessageToTab(tabId, {
+    type: 'TRACKING_STARTED',
+    calibration: Boolean(userState.calibrationComplete || userState.baseline),
+    baseline: userState.baseline || null,
+    userId: userState.userId || 'anonymous',
+  });
+});
+
+// Ensure newly focused tab resumes tracking cleanly if tracking is ON
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  await hydrateState();
+  if (!userState.isTracking) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!isTrackableUrl(tab?.url)) return;
+    await sendMessageToTab(tabId, {
+      type: 'TRACKING_STARTED',
+      calibration: Boolean(userState.calibrationComplete || userState.baseline),
+      baseline: userState.baseline || null,
+      userId: userState.userId || 'anonymous',
+    });
+  } catch { /* ignore closed tab */ }
+});
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === SYNC_ALARM) syncInterventions();
 });
 
-// Periodic data sync (every 30 seconds while tracking)
 async function syncInterventions() {
+  await hydrateState();
   if (!userState.isTracking) return;
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/data/sync`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/data/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: userState.userId || 'anonymous' }),
@@ -161,9 +245,7 @@ async function syncInterventions() {
         interventions: data.newInterventions,
       }).catch(() => {});
     }
-  } catch (error) {
-    console.error('Sync failed:', error);
-  }
+  } catch { /* offline sync skip */ }
 }
 
 // Message handling
@@ -196,76 +278,98 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'START_AR_MODE':
       handleStartARMode(message, sender, sendResponse);
       break;
+    case 'BROADCAST_SETTINGS':
+      broadcastToAllTabs({ type: 'UPDATE_SETTINGS', settings: message.settings || {} })
+        .then((res) => sendResponse({ success: true, ...res }));
+      break;
     default:
       sendResponse({ error: 'Unknown message type' });
   }
   return true; // Keep message channel open for async response
 });
 
-// Handler functions
-async function handleStartTracking(message, sender, sendResponse) {
+// Start tracking globally across ALL websites and open tabs
+async function handleStartTracking(message, _sender, sendResponse) {
+  const userId = message.userId || userState.userId || 'anonymous';
+  userState.isTracking = true;
+  userState.userId = userId;
+
+  let backendData = null;
+  let offlineMode = false;
+
   try {
-    const response = await fetch(`${API_BASE_URL}/api/tracking/start`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/tracking/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: message.userId || 'anonymous' }),
+      body: JSON.stringify({ userId }),
     });
-    const data = await response.json();
-
-    if (data.success) {
-      userState.isTracking = true;
-      userState.userId = message.userId || userState.userId;
-      await storageSet({ userState });
-
-      // Tell the page to start collecting gaze (needs a content script)
-      const notified = await notifyTab({
-        type: 'TRACKING_STARTED',
-        calibration: data.calibration,
-        baseline: data.baseline || null,
-      }, sender);
-
-      sendResponse({ ...data, tabNotified: notified });
+    if (response.ok) {
+      backendData = await response.json();
+      if (backendData.baseline) {
+        userState.baseline = backendData.baseline;
+        userState.calibrationComplete = true;
+      }
     } else {
-      sendResponse({
-        success: false,
-        error: data.error || 'Tracking did not start',
-        hint: BACKEND_HINT,
-      });
+      offlineMode = true;
     }
-  } catch (error) {
-    sendResponse({ success: false, error: error.message, hint: BACKEND_HINT });
+  } catch {
+    // Still track every website using on-device Kalman + local fallback scoring
+    offlineMode = true;
   }
+
+  await storageSet({ userState });
+  updateActionBadge(true);
+
+  const broadcast = await broadcastToAllTabs({
+    type: 'TRACKING_STARTED',
+    calibration: Boolean(userState.calibrationComplete || userState.baseline),
+    baseline: userState.baseline || null,
+    userId,
+  });
+
+  sendResponse({
+    success: true,
+    calibration: Boolean(userState.calibrationComplete || userState.baseline),
+    baseline: userState.baseline || null,
+    offlineMode,
+    tabsNotified: broadcast.notified,
+    tabsTotal: broadcast.total,
+    tabNotified: broadcast.notified > 0 || broadcast.total === 0,
+    ...(offlineMode ? { hint: BACKEND_HINT } : {}),
+  });
 }
 
-async function handleStopTracking(message, sender, sendResponse) {
-  // Always stop the page first — tracking must not depend on the backend
+// Stop tracking globally across ALL websites and open tabs
+async function handleStopTracking(message, _sender, sendResponse) {
   userState.isTracking = false;
   await storageSet({ userState });
-  const notified = await notifyTab({ type: 'TRACKING_STOPPED' }, sender);
+  updateActionBadge(false);
+
+  const broadcast = await broadcastToAllTabs({ type: 'TRACKING_STOPPED' });
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/tracking/stop`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/tracking/stop`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: message.userId || 'anonymous' }),
+      body: JSON.stringify({ userId: message.userId || userState.userId || 'anonymous' }),
     });
     const data = await response.json();
-
-    sendResponse({ ...data, tabNotified: notified });
-  } catch (error) {
-    // Backend unreachable: the page still stopped, only the sync is missing
+    sendResponse({ ...data, success: true, tabsNotified: broadcast.notified, tabNotified: broadcast.notified > 0 });
+  } catch {
     sendResponse({
       success: true,
-      tabNotified: notified,
-      warning: `Session not synced: ${error.message}`,
-      hint: BACKEND_HINT,
+      tabsNotified: broadcast.notified,
+      tabNotified: broadcast.notified > 0,
     });
   }
 }
 
-async function handleCalibration(message, sender, sendResponse) {
+async function handleCalibration(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/calibration/calibrate`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/calibration/calibrate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -288,9 +392,10 @@ async function handleCalibration(message, sender, sendResponse) {
   }
 }
 
-async function handleGetDifficultyScore(message, sender, sendResponse) {
+async function handleGetDifficultyScore(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/algorithm/difficulty`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/algorithm/difficulty`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -306,13 +411,14 @@ async function handleGetDifficultyScore(message, sender, sendResponse) {
   }
 }
 
-async function handleGetAIAssistance(message, sender, sendResponse) {
+async function handleGetAIAssistance(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/llm/assistance`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/llm/assistance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        userId: message.userId,
+        userId: message.userId || 'anonymous',
         difficultyScore: message.difficultyScore,
         sentence: message.sentence,
         gazeMetrics: message.gazeMetrics,
@@ -325,9 +431,10 @@ async function handleGetAIAssistance(message, sender, sendResponse) {
   }
 }
 
-async function handleSaveReadingData(message, sender, sendResponse) {
+async function handleSaveReadingData(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/data/save-reading`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/data/save-reading`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -338,14 +445,14 @@ async function handleSaveReadingData(message, sender, sendResponse) {
     const data = await response.json();
     sendResponse(data);
   } catch (error) {
-    // Backend offline — the session simply does not sync
     sendResponse({ success: false, error: error.message, hint: BACKEND_HINT });
   }
 }
 
-async function handleGetUserStats(message, sender, sendResponse) {
+async function handleGetUserStats(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/data/stats/${message.userId}`);
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/data/stats/${encodeURIComponent(message.userId || 'anonymous')}`);
     const data = await response.json();
     sendResponse(data);
   } catch (error) {
@@ -353,13 +460,14 @@ async function handleGetUserStats(message, sender, sendResponse) {
   }
 }
 
-async function handleGeneratePractice(message, sender, sendResponse) {
+async function handleGeneratePractice(message, _sender, sendResponse) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/practice/generate`, {
+    const base = await getApiBaseUrl();
+    const response = await fetch(`${base}/api/practice/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        userId: message.userId,
+        userId: message.userId || 'anonymous',
         difficultyTriggers: message.difficultyTriggers,
       }),
     });
@@ -370,9 +478,8 @@ async function handleGeneratePractice(message, sender, sendResponse) {
   }
 }
 
-async function handleStartARMode(message, sender, sendResponse) {
+async function handleStartARMode(_message, _sender, sendResponse) {
   try {
-    // Open AR mode in a new tab
     const arUrl = chrome.runtime.getURL('ar/ar-practice.html');
     await chrome.tabs.create({ url: arUrl });
     sendResponse({ success: true });
@@ -380,6 +487,3 @@ async function handleStartARMode(message, sender, sendResponse) {
     sendResponse({ error: error.message });
   }
 }
-
-// Periodic data sync is scheduled with chrome.alarms in onInstalled above:
-// MV3 service workers are suspended after ~30s idle, so setInterval never fires.

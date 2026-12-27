@@ -79,14 +79,17 @@ document.addEventListener('DOMContentLoaded', () => {
         isTracking = true;
         updateUI();
 
-        if (response.tabNotified === false) {
-          showNotification('This page cannot be tracked — open a regular web page', 'info');
+        if (response.tabsNotified > 0) {
+          const modeNote = response.offlineMode ? ' (local tracking mode)' : '';
+          showNotification(`Tracking active on ${response.tabsNotified} open tab(s)${modeNote}!`, 'success');
+        } else if (response.tabNotified === false) {
+          showNotification('Tracking ON — open any website to start tracking', 'info');
         } else {
-          showNotification('Eye tracking started!', 'success');
+          showNotification('Eye tracking started on all websites!', 'success');
         }
 
         if (response.calibration === false) {
-          showNotification('Tip: calibrate your eyes to enable difficulty detection', 'info');
+          showNotification('Tip: calibrate your eyes to personalize difficulty detection', 'info');
         }
       } else {
         showNotification(
@@ -162,14 +165,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const enabled = elements.readingModeToggle.checked;
     await saveSettings({ readingMode: enabled });
     
-    // Notify content script
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) {
-      chrome.tabs.sendMessage(tab.id, {
-        type: 'UPDATE_SETTINGS',
-        settings: { readingMode: enabled },
-      });
-    }
+    // Broadcast reading mode across all open website tabs
+    try {
+      await sendMessage({ type: 'BROADCAST_SETTINGS', settings: { readingMode: enabled } });
+    } catch { /* ignore */ }
   }
 
   async function toggleAIAssistance() {

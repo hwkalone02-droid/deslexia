@@ -130,7 +130,7 @@
         background: #0f172a;
         border: 2px solid rgba(102, 126, 234, 0.85);
         box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
-        z-index: 9900;
+        z-index: 2147483646;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         display: ${this.showPreview ? 'block' : 'none'};
       `;

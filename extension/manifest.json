@@ -9,10 +9,12 @@
     "storage",
     "tabs",
     "alarms",
-    "sidePanel"
+    "sidePanel",
+    "scripting"
   ],
   "host_permissions": [
-    "http://localhost:5000/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3000/*",
     "https://api.openai.com/*",
     "https://api.anthropic.com/*",
     "<all_urls>"
@@ -23,10 +25,11 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/content/eyetracking-content.js"],
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["lib/eye-tracker.js", "src/content/eyetracking-content.js"],
       "css": ["src/content/content-styles.css"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ],
   "action": {

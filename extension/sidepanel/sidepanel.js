@@ -95,8 +95,10 @@ document.addEventListener('DOMContentLoaded', () => {
         updateTrackingUI();
         startMetricsUpdate();
 
-        if (response.tabNotified === false) {
-          showNotification('This page cannot be tracked — open a regular web page', 'info');
+        if (response.tabsNotified > 0) {
+          showNotification(`Tracking active on ${response.tabsNotified} website tab(s)`, 'success');
+        } else if (response.tabNotified === false) {
+          showNotification('Tracking ON — open any website to begin tracking', 'info');
         }
       } else {
         showNotification(
@@ -154,14 +156,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const enabled = elements.readingModeToggle.checked;
     await saveSettings({ readingMode: enabled });
     
-    // Notify content script
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) {
-      chrome.tabs.sendMessage(tab.id, {
-        type: 'UPDATE_SETTINGS',
-        settings: { readingMode: enabled },
-      });
-    }
+    try {
+      await sendMessage({ type: 'BROADCAST_SETTINGS', settings: { readingMode: enabled } });
+    } catch { /* ignore */ }
   }
 
   async function toggleAIAssist() {
