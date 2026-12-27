@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Server & Open in Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/extension",
+      "preLaunchTask": "Start Gaze-to-Context Server"
+    },
+    {
+      "name": "Run Server & Open in Edge",
+      "type": "msedge",
+      "request": "launch",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/extension",
+      "preLaunchTask": "Start Gaze-to-Context Server"
+    }
+  ]
+}

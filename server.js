@@ -489,6 +489,14 @@ app.use((req, res) => {
 });
 
 const port = Number(process.env.PORT || 3000);
-app.listen(port, '0.0.0.0', () => {
-  console.log(`Gaze-to-Context server listening on http://0.0.0.0:${port}`);
-});
+const host = process.env.HOST;
+const onListening = () => {
+  console.log(`Gaze-to-Context server running at:`);
+  console.log(`  Local:   http://localhost:${port}`);
+  console.log(`  IPv4:    http://127.0.0.1:${port}`);
+};
+if (host) {
+  app.listen(port, host, onListening);
+} else {
+  app.listen(port, onListening);
+}
