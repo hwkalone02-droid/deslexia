@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gaze-to-Context Eye Tracker</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      min-height: 100vh;
+    }
+    .header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(245, 158, 11, 0.22);
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.5);
+    }
+    .badge.live {
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.6);
+    }
+    #cam-slot {
+      width: 224px;
+      min-height: 192px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    /* Dock the shared EyeTracker preview box cleanly inside this window */
+    #g2c-cam-preview {
+      position: static !important;
+      margin: 0 !important;
+      display: block !important;
+    }
+    .hint {
+      font-size: 11px;
+      line-height: 1.4;
+      color: #94a3b8;
+      text-align: center;
+      max-width: 230px;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      justify-content: center;
+    }
+    button {
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      border-radius: 8px;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+    button:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span>Eyeball Camera</span>
+    <span id="status-badge" class="badge">Starting…</span>
+  </div>
+  <div id="cam-slot"></div>
+  <div id="hint-text" class="hint">Keep this small window open while browsing. Camera permission is requested once for all websites.</div>
+  <div class="actions">
+    <button id="retry-btn" type="button">Retry Camera</button>
+    <button id="reset-cal-btn" type="button">Reset Cal</button>
+  </div>
+
+  <script src="../lib/eye-tracker.js"></script>
+  <script src="tracker-window.js"></script>
+</body>
+</html>

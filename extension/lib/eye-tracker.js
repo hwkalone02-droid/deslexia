@@ -141,7 +141,17 @@
       this.samples = [];
       this.weightsX = null;
       this.weightsY = null;
+      this.targetWidth = null;
+      this.targetHeight = null;
+      this.lastExtracted = null;
       this.loadSavedCalibration();
+    }
+
+    setViewportSize(w, h) {
+      const vw = Number(w);
+      const vh = Number(h);
+      if (Number.isFinite(vw) && vw > 100) this.targetWidth = vw;
+      if (Number.isFinite(vh) && vh > 100) this.targetHeight = vh;
     }
 
     onGaze(fn) {
@@ -338,7 +348,7 @@
     pause() {
       this.running = false;
       if (this.rafId) {
-        cancelAnimationFrame(this.rafId);
+        clearTimeout(this.rafId);
         this.rafId = null;
       }
       this.setPreviewVisible(false);
@@ -457,18 +467,16 @@
     }
 
     _mapToScreen(extracted) {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const vw = this.targetWidth || window.innerWidth;
+      const vh = this.targetHeight || window.innerHeight;
 
       if (this.weightsX && this.weightsY && this.weightsX.length === extracted.features.length) {
         const px = predictRidge(this.weightsX, extracted.features);
         const py = predictRidge(this.weightsY, extracted.features);
         if (Number.isFinite(px) && Number.isFinite(py)) {
-          return {
-            x: Math.max(0, Math.min(vw, px)),
-            y: Math.max(0, Math.min(vh, py)),
-            calibrated: true,
-          };
+          const x = Math.max(0, Math.min(vw, px));
+          const y = Math.max(0, Math.min(vh, py));
+          return { x, y, nx: x / vw, ny: y / vh, calibrated: true };
         }
       }
 
@@ -483,11 +491,9 @@
 
       const dx = eyeX + extracted.noseX * 0.85;
       const dy = eyeY + extracted.noseY * 0.75;
-      return {
-        x: Math.max(0, Math.min(vw, vw * (0.5 + dx))),
-        y: Math.max(0, Math.min(vh, vh * (0.5 + dy))),
-        calibrated: false,
-      };
+      const x = Math.max(0, Math.min(vw, vw * (0.5 + dx)));
+      const y = Math.max(0, Math.min(vh, vh * (0.5 + dy)));
+      return { x, y, nx: x / vw, ny: y / vh, calibrated: false };
     }
 
     _drawOverlay(landmarks, extracted) {
@@ -546,6 +552,7 @@
             const lm = result.faceLandmarks[0];
             const bs = result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0] : null;
             const extracted = this._extractFeatures(lm, bs);
+            this.lastExtracted = extracted;
             this.lastFeatures = extracted.features;
             if (!this.faceDetected) {
               this.faceDetected = true;
@@ -573,7 +580,9 @@
           console.warn('EyeTracker detect error:', err);
         }
       }
-      this.rafId = requestAnimationFrame(() => this._loop());
+      // Use setTimeout (not requestAnimationFrame) so Chromium keeps tracking at ~30fps
+      // even when the Eyeball Camera popup window sits behind the external website tab.
+      this.rafId = setTimeout(() => this._loop(), 33);
     }
 
     recordCalibrationPoint(screenX, screenY) {

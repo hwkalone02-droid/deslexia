@@ -200,6 +200,12 @@
     camBtn.textContent = 'Cam';
     camBtn.style.cssText = 'border:1px solid rgba(148,163,184,0.45);border-radius:999px;background:rgba(30,41,59,0.9);color:#e2e8f0;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
     camBtn.addEventListener('click', async () => {
+      if (isExtensionRelay()) {
+        try {
+          await sendBg({ type: 'OPEN_EYE_TRACKER' });
+        } catch { /* ignore */ }
+        return;
+      }
       const nextShow = state.settings.showCamera === false;
       state.settings = { ...state.settings, showCamera: nextShow };
       try {
@@ -370,20 +376,59 @@
     });
   }
 
+  function isExtensionRelay() {
+    return typeof chrome !== 'undefined' &&
+      Boolean(chrome.runtime && chrome.runtime.id && typeof chrome.runtime.sendMessage === 'function') &&
+      !location.protocol.startsWith('chrome-extension:');
+  }
+
+  function sendBg(msg) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(msg, (res) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(res || {});
+          }
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err?.message || 'Extension unreachable' });
+      }
+    });
+  }
+
   // On-page 9-point eyeball calibration so webcam gaze locks onto exact words
   async function openOnPageCalibration() {
     if (document.getElementById('g2c-calibration-overlay')) return;
-    if (!window.EyeTracker) {
-      state.lastTrackerError = 'EyeTracker not loaded';
-      updateStatusPill(calculateReadingMetrics());
-      return;
-    }
-    if (!state.eyeTrackerActive) {
-      await startGazeCollection();
-      if (!state.eyeTrackerActive) {
+    const useRelay = isExtensionRelay();
+
+    if (useRelay) {
+      const st = await sendBg({ type: 'GET_EYE_STATUS' });
+      if (!st || !st.ready) {
+        await sendBg({ type: 'OPEN_EYE_TRACKER' });
+        state.lastTrackerError = (st && st.error) || 'Allow camera in the Eyeball Camera window, then click Cal';
+        updateStatusPill(calculateReadingMetrics());
+        const text = document.getElementById('gaze-context-pill-text');
+        if (text) text.textContent = 'Allow camera in popup window, then click Cal';
+        return;
+      }
+      await sendBg({ type: 'EYE_SET_VIEWPORT', width: window.innerWidth, height: window.innerHeight });
+      await sendBg({ type: 'CAL_RESET' });
+    } else {
+      if (!window.EyeTracker) {
+        state.lastTrackerError = 'EyeTracker not loaded';
         updateStatusPill(calculateReadingMetrics());
         return;
       }
+      if (!state.eyeTrackerActive) {
+        await startGazeCollection();
+        if (!state.eyeTrackerActive) {
+          updateStatusPill(calculateReadingMetrics());
+          return;
+        }
+      }
+      window.EyeTracker.resetCalibration();
     }
 
     const targets = [
@@ -398,8 +443,6 @@
       { x: 0.88, y: 0.86, label: 'Bottom-Right' },
     ];
     let step = 0;
-
-    window.EyeTracker.resetCalibration();
 
     const overlay = document.createElement('div');
     overlay.id = 'g2c-calibration-overlay';
@@ -453,31 +496,41 @@
       msg.textContent = `Look at the green dot and click it (${step + 1}/${targets.length} · ${t.label})`;
     };
 
+    const recordSample = async (t) => {
+      if (useRelay) {
+        return sendBg({
+          type: 'CAL_RECORD',
+          nx: t.x,
+          ny: t.y,
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+        });
+      }
+      return { ok: window.EyeTracker.recordCalibrationPoint(t.x * window.innerWidth, t.y * window.innerHeight) };
+    };
+
     let busy = false;
     targetBtn.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
       const t = targets[step];
-      const sx = t.x * window.innerWidth;
-      const sy = t.y * window.innerHeight;
-      const ok = window.EyeTracker.recordCalibrationPoint(sx, sy);
-      if (!ok) {
+      const first = await recordSample(t);
+      if (!first || !first.ok) {
         busy = false;
-        msg.textContent = 'Face not detected yet — center your face in the camera box, then click the dot';
+        msg.textContent = (first && first.error) || 'Face not detected yet — center your face in the Eyeball Camera window, then click the dot';
         return;
       }
       msg.textContent = `Hold your gaze steady… (${step + 1}/${targets.length})`;
-      // Collect 2 more real webcam frames spaced 70ms apart for a steadier standardized Ridge fit
       for (let i = 0; i < 2; i++) {
-        await new Promise((r) => setTimeout(r, 70));
-        window.EyeTracker.recordCalibrationPoint(sx, sy);
+        await new Promise((r) => setTimeout(r, 80));
+        await recordSample(t);
       }
       step += 1;
       busy = false;
       if (step < targets.length) {
         placeTarget();
       } else {
-        const fit = window.EyeTracker.fitCalibration();
+        const fit = useRelay ? await sendBg({ type: 'CAL_FIT' }) : window.EyeTracker.fitCalibration();
         cleanup();
         if (fit && fit.ok) {
           state.isCalibrated = true;
@@ -485,6 +538,9 @@
           const text = document.getElementById('gaze-context-pill-text');
           if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px)`;
           setTimeout(() => updateStatusPill(calculateReadingMetrics()), 2200);
+        } else {
+          state.lastTrackerError = (fit && fit.error) || 'Calibration failed';
+          updateStatusPill(calculateReadingMetrics());
         }
       }
     });
@@ -667,13 +723,47 @@
         sendResponse({ success: true });
         break;
       case 'START_CALIBRATION':
-        startCalibration(sendResponse);
-        return true;
+        openOnPageCalibration();
+        sendResponse({ success: true, mode: 'on-page-9pt' });
+        break;
+      case 'EYE_GAZE': {
+        if (!state.isTracking) {
+          sendResponse({ ok: false });
+          break;
+        }
+        state.eyeTrackerActive = true;
+        state.gazeSource = 'webcam';
+        state.lastTrackerError = '';
+        const x = Number(message.nx) * window.innerWidth;
+        const y = Number(message.ny) * window.innerHeight;
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          const ts = message.timestamp || Date.now();
+          state.lastEyePoint = { x, y, timestamp: ts };
+          processGazeData({ x, y }, ts, 'eye');
+        }
+        sendResponse({ ok: true });
+        break;
+      }
+      case 'EYE_STATUS':
+        if (message.ready) {
+          state.eyeTrackerActive = true;
+          state.gazeSource = 'webcam';
+          state.lastTrackerError = '';
+        } else if (message.error) {
+          state.eyeTrackerActive = false;
+          state.gazeSource = 'pointer';
+          state.lastTrackerError = message.error;
+          updateDotElement('g2c-gaze-dot', -100, -100, false);
+          updateWordBox('g2c-eye-word-box', null);
+        }
+        updateStatusPill(calculateReadingMetrics());
+        sendResponse({ ok: true });
+        break;
       case 'UPDATE_SETTINGS':
         chrome.storage.local.get(['settings'], (result) => {
           state.settings = { ...(result.settings || {}), ...(message.settings || {}) };
           applyReadingSettings(state.settings);
-          if (window.EyeTracker && state.eyeTrackerActive) {
+          if (!isExtensionRelay() && window.EyeTracker && state.eyeTrackerActive) {
             window.EyeTracker.setPreviewVisible(state.settings.showCamera !== false);
           }
         });
@@ -744,6 +834,25 @@
   }
 
   async function startGazeCollection() {
+    // On external websites inside Chrome MV3, eyeball tracking runs in the dedicated
+    // extension-origin Eyeball Camera window and streams live EYE_GAZE messages here,
+    // bypassing every website's CSP, isolated-world split, and Permissions-Policy.
+    if (isExtensionRelay()) {
+      await sendBg({ type: 'EYE_SET_VIEWPORT', width: window.innerWidth, height: window.innerHeight });
+      const st = await sendBg({ type: 'GET_EYE_STATUS' });
+      if (st && st.ready) {
+        state.eyeTrackerActive = true;
+        state.gazeSource = 'webcam';
+        state.lastTrackerError = '';
+      } else {
+        state.eyeTrackerActive = false;
+        state.gazeSource = 'pointer';
+        state.lastTrackerError = (st && st.error) || 'Open Eyeball Camera window & allow webcam';
+      }
+      updateStatusPill(calculateReadingMetrics());
+      return;
+    }
+
     const tracker = window.EyeTracker;
     if (!tracker) {
       state.eyeTrackerActive = false;

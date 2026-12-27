@@ -146,6 +146,10 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       if (response && response.success) {
+        if (response.mode === 'on-page-9pt') {
+          window.close();
+          return;
+        }
         isCalibrated = true;
         updateUI();
         showNotification('Calibration complete!', 'success');

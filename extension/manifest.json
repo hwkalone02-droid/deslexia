@@ -29,7 +29,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["lib/eye-tracker.js", "src/content/eyetracking-content.js"],
+      "js": ["src/content/eyetracking-content.js"],
       "css": ["src/content/content-styles.css"],
       "run_at": "document_idle",
       "all_frames": false

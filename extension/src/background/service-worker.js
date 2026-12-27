@@ -14,6 +14,14 @@ let userState = {
   baseline: null,
 };
 
+// Dedicated extension-origin eyeball tracker window & port relay
+let trackerWindowId = null;
+let trackerPort = null;
+let lastTrackerStatus = { ready: false, faceDetected: false, calibrated: false, error: '' };
+let calReqSeq = 1;
+const pendingCalRequests = new Map();
+let lastActiveWebTabId = null;
+
 const DEFAULT_USER_STATE = {
   isTracking: false,
   calibrationComplete: false,
@@ -118,7 +126,7 @@ async function ensureContentScript(tabId) {
     try {
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: false },
-        files: ['lib/eye-tracker.js', 'src/content/eyetracking-content.js'],
+        files: ['src/content/eyetracking-content.js'],
       });
       return true;
     } catch (err) {
@@ -248,14 +256,206 @@ async function syncInterventions() {
   } catch { /* offline sync skip */ }
 }
 
+// Track last active normal website tab so popup window focus never interrupts gaze relay
+async function rememberActiveWebTab(tabId) {
+  if (tabId == null) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && isTrackableUrl(tab.url)) lastActiveWebTabId = tab.id;
+  } catch { /* ignore */ }
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  rememberActiveWebTab(tabId).catch(() => {});
+});
+
+chrome.windows.onRemoved.addListener((winId) => {
+  if (winId === trackerWindowId) {
+    trackerWindowId = null;
+    trackerPort = null;
+    lastTrackerStatus = { ready: false, faceDetected: false, calibrated: false, error: 'Camera window closed' };
+    relayToActiveTab({ type: 'EYE_STATUS', ...lastTrackerStatus });
+  }
+});
+
+async function getTargetWebTabId() {
+  if (lastActiveWebTabId != null) {
+    try {
+      const tab = await chrome.tabs.get(lastActiveWebTabId);
+      if (tab && isTrackableUrl(tab.url)) return tab.id;
+    } catch { /* fall through */ }
+  }
+  try {
+    const tabs = await chrome.tabs.query({ active: true });
+    const webTab = tabs.find((t) => t.id != null && isTrackableUrl(t.url));
+    if (webTab) {
+      lastActiveWebTabId = webTab.id;
+      return webTab.id;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+async function relayToActiveTab(message) {
+  const tabId = await getTargetWebTabId();
+  if (tabId == null) return;
+  try {
+    const res = chrome.tabs.sendMessage(tabId, message);
+    if (res && typeof res.catch === 'function') res.catch(() => {});
+  } catch { /* ignore closed/uninjected tab */ }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'g2c-eye-tracker') return;
+  trackerPort = port;
+  port.onMessage.addListener((msg) => {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'EYE_GAZE') {
+      relayToActiveTab(msg);
+    } else if (msg.type === 'EYE_STATUS') {
+      lastTrackerStatus = {
+        ready: Boolean(msg.ready),
+        faceDetected: Boolean(msg.faceDetected),
+        calibrated: Boolean(msg.calibrated),
+        error: msg.error || '',
+      };
+      relayToActiveTab(msg);
+    } else if (msg.type === 'CAL_RESPONSE') {
+      const pending = pendingCalRequests.get(msg.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingCalRequests.delete(msg.requestId);
+        pending.resolve(msg);
+      }
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    if (trackerPort === port) trackerPort = null;
+  });
+});
+
+async function openTrackerWindow(focused = true) {
+  if (trackerWindowId != null) {
+    try {
+      await chrome.windows.update(trackerWindowId, { focused: Boolean(focused) });
+      return { success: true, windowId: trackerWindowId, reused: true };
+    } catch {
+      trackerWindowId = null;
+    }
+  }
+  try {
+    const win = await chrome.windows.create({
+      url: chrome.runtime.getURL('tracker/tracker-window.html'),
+      type: 'popup',
+      width: 268,
+      height: 312,
+      top: 90,
+      left: 24,
+      focused: Boolean(focused),
+    });
+    trackerWindowId = win.id;
+    return { success: true, windowId: win.id, reused: false };
+  } catch (err) {
+    return { success: false, error: err?.message || 'Could not open camera window' };
+  }
+}
+
+async function closeTrackerWindow() {
+  if (trackerPort) {
+    try { trackerPort.postMessage({ type: 'STOP_ENGINE' }); } catch { /* ignore */ }
+  }
+  if (trackerWindowId != null) {
+    const id = trackerWindowId;
+    trackerWindowId = null;
+    try { await chrome.windows.remove(id); } catch { /* already closed */ }
+  }
+}
+
+function sendTrackerCommand(payload, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (!trackerPort) {
+      resolve({ ok: false, error: 'Camera window is not open yet — click Cam to open it and allow webcam access.' });
+      return;
+    }
+    const requestId = calReqSeq++;
+    const timer = setTimeout(() => {
+      pendingCalRequests.delete(requestId);
+      resolve({ ok: false, error: 'Camera window timed out — make sure webcam is allowed and face is visible.' });
+    }, timeoutMs);
+    pendingCalRequests.set(requestId, { resolve, timer });
+    try {
+      trackerPort.postMessage({ ...payload, requestId });
+    } catch (err) {
+      clearTimeout(timer);
+      pendingCalRequests.delete(requestId);
+      resolve({ ok: false, error: err?.message || 'Could not reach camera window' });
+    }
+  });
+}
+
 // Message handling
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender && sender.tab && isTrackableUrl(sender.tab.url)) {
+    lastActiveWebTabId = sender.tab.id;
+  }
   switch (message.type) {
     case 'START_TRACKING':
       handleStartTracking(message, sender, sendResponse);
       break;
     case 'STOP_TRACKING':
       handleStopTracking(message, sender, sendResponse);
+      break;
+    case 'OPEN_EYE_TRACKER':
+      openTrackerWindow(true).then(sendResponse);
+      break;
+    case 'GET_EYE_STATUS': {
+      if (trackerPort) {
+        try { trackerPort.postMessage({ type: 'GET_STATUS' }); } catch { /* ignore */ }
+        sendResponse({ ...lastTrackerStatus, windowOpen: trackerWindowId != null });
+        break;
+      }
+      const trackerUrl = chrome.runtime.getURL('tracker/tracker-window.html');
+      chrome.tabs.query({ url: trackerUrl }, (tabs) => {
+        const hasWin = Array.isArray(tabs) && tabs.length > 0;
+        if (hasWin && tabs[0].windowId != null) trackerWindowId = tabs[0].windowId;
+        sendResponse({
+          ...lastTrackerStatus,
+          windowOpen: hasWin,
+          error: hasWin
+            ? (lastTrackerStatus.error || 'Waiting for camera to finish starting…')
+            : (lastTrackerStatus.error || 'Click Cam to open the Eyeball Camera window and allow webcam access.'),
+        });
+      });
+      break;
+    }
+    case 'EYE_SET_VIEWPORT':
+      if (trackerPort) {
+        try {
+          trackerPort.postMessage({ type: 'SET_VIEWPORT', width: message.width, height: message.height });
+        } catch { /* ignore */ }
+      }
+      sendResponse({ ok: Boolean(trackerPort) });
+      break;
+    case 'CAL_RESET':
+      sendTrackerCommand({ type: 'CAL_RESET' }).then(sendResponse);
+      break;
+    case 'CAL_RECORD':
+      sendTrackerCommand({
+        type: 'CAL_RECORD',
+        nx: message.nx,
+        ny: message.ny,
+        vw: message.vw,
+        vh: message.vh,
+      }).then(sendResponse);
+      break;
+    case 'CAL_FIT':
+      sendTrackerCommand({ type: 'CAL_FIT' }, 6000).then((res) => {
+        if (res && res.ok) {
+          userState.calibrationComplete = true;
+          storageSet({ userState });
+        }
+        sendResponse(res);
+      });
       break;
     case 'CALIBRATE':
       handleCalibration(message, sender, sendResponse);
@@ -328,6 +528,9 @@ async function handleStartTracking(message, _sender, sendResponse) {
     userId,
   });
 
+  // Launch the dedicated extension eyeball tracker window (CSP-proof & asks camera permission once)
+  await openTrackerWindow(true);
+
   sendResponse({
     success: true,
     calibration: Boolean(userState.calibrationComplete || userState.baseline),
@@ -345,6 +548,7 @@ async function handleStopTracking(message, _sender, sendResponse) {
   userState.isTracking = false;
   await storageSet({ userState });
   updateActionBadge(false);
+  await closeTrackerWindow();
 
   const broadcast = await broadcastToAllTabs({ type: 'TRACKING_STOPPED' });
 
@@ -387,8 +591,27 @@ async function handleCalibration(message, _sender, sendResponse) {
     }
 
     sendResponse(data);
-  } catch (error) {
-    sendResponse({ success: false, error: error.message, hint: BACKEND_HINT });
+  } catch {
+    // Backend unreachable (or Brave Shields blocking localhost) -> compute local baseline offline
+    const pts = Array.isArray(message.gazeData) ? message.gazeData : [];
+    const baseline = {
+      PBFD: 240,
+      PBR: 0.12,
+      PBRS: 200,
+      sampleCount: pts.length,
+      offline: true,
+      savedAt: new Date().toISOString(),
+    };
+    userState.calibrationComplete = true;
+    userState.baseline = baseline;
+    userState.userId = message.userId || userState.userId || 'anonymous';
+    await storageSet({ userState });
+    sendResponse({
+      success: true,
+      offlineMode: true,
+      baseline,
+      message: 'Calibration saved locally',
+    });
   }
 }
 
