@@ -1,0 +1,21 @@
+{
+  "name": "gaze-to-context",
+  "version": "1.0.0",
+  "description": "Transforms eye-tracking data into actionable reading assistance using AI",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check server/kalmanFilter.js && node --check server/algorithmEngine.js && node --check server/dataManager.js && node --check server/llmService.js && node --check extension/lib/chrome-shim.js && node --check extension/lib/eye-tracker.js && node --check extension/reader/reader.js && node --check extension/dashboard/dashboard.js && node --check extension/sidepanel/sidepanel.js && node --check extension/popup/popup.js && node --check extension/settings/settings.js && node --check extension/practice/practice.js",
+    "lint": "node --check server.js && node --check server/kalmanFilter.js && node --check server/algorithmEngine.js && node --check server/dataManager.js && node --check server/llmService.js && node --check extension/lib/chrome-shim.js && node --check extension/lib/eye-tracker.js && node --check extension/reader/reader.js && node --check extension/dashboard/dashboard.js && node --check extension/sidepanel/sidepanel.js && node --check extension/popup/popup.js && node --check extension/settings/settings.js && node --check extension/practice/practice.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "pptxgenjs": "^4.0.1"
+  }
+}

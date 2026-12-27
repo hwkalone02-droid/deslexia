@@ -6,6 +6,7 @@
   <title>Gaze-to-Context Dashboard</title>
   <link rel="stylesheet" href="dashboard.css">
   <!-- Vendored locally: MV3 extension CSP blocks CDN scripts -->
+  <script src="../lib/chrome-shim.js"></script>
   <script src="../lib/chart.umd.min.js"></script>
 </head>
 <body>
@@ -36,7 +37,11 @@
           <span class="nav-icon">💡</span>
           <span class="nav-text">Insights</span>
         </a>
-        <a href="#settings" class="nav-item" data-section="settings">
+        <a href="../reader/reader.html" class="nav-item external-link">
+          <span class="nav-icon">👁️</span>
+          <span class="nav-text">Live Reader</span>
+        </a>
+        <a href="../settings/settings.html" class="nav-item external-link">
           <span class="nav-icon">⚙️</span>
           <span class="nav-text">Settings</span>
         </a>
@@ -59,9 +64,6 @@
       <header class="content-header">
         <h1 class="page-title">Reading Dashboard</h1>
         <div class="header-actions">
-          <button class="btn btn-secondary" id="export-btn">
-            📥 Export Data
-          </button>
           <button class="btn btn-primary" id="start-reading-btn">
             ▶️ Start Reading
           </button>
@@ -106,6 +108,19 @@
               <div class="stat-label">Total Practice Time</div>
             </div>
             <div class="stat-trend neutral">0%</div>
+          </div>
+        </div>
+
+        <!-- Calibrated Baseline Strip -->
+        <div class="activity-card" id="baseline-card" style="margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
+          <div>
+            <h3 style="margin-bottom: 4px;">Personal Reading Baseline</h3>
+            <p id="baseline-summary-text" style="color: #666; font-size: 14px; margin: 0;">
+              Not calibrated yet — run the 9-point eye calibration to compute your personal PBFD, regression rate, and WPM.
+            </p>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <button class="btn btn-secondary" id="overview-calibrate-btn" type="button">🎯 Calibrate Eyes</button>
           </div>
         </div>
 
@@ -375,121 +390,19 @@
           </div>
         </div>
       </section>
-
-      <!-- Settings Section -->
-      <section id="settings" class="content-section">
-        <div class="section-header">
-          <h2>Settings</h2>
-        </div>
-
-        <div class="settings-container">
-          <!-- Reading Mode Settings -->
-          <div class="settings-card">
-            <h3>Reading Mode</h3>
-            <div class="setting-item">
-              <label class="setting-label">Font Size</label>
-              <input type="range" class="setting-slider" id="font-size-slider" min="12" max="24" value="16">
-              <span class="setting-value" id="font-size-value">16px</span>
-            </div>
-            <div class="setting-item">
-              <label class="setting-label">Line Spacing</label>
-              <input type="range" class="setting-slider" id="line-spacing-slider" min="1" max="3" step="0.1" value="1.5">
-              <span class="setting-value" id="line-spacing-value">1.5</span>
-            </div>
-            <div class="setting-item">
-              <label class="setting-label">Background Color</label>
-              <input type="color" class="setting-color" id="bg-color-picker" value="#f5f5dc">
-            </div>
-          </div>
-
-          <!-- Eye Tracking Settings -->
-          <div class="settings-card">
-            <h3>Eye Tracking</h3>
-            <div class="setting-item">
-              <label class="setting-label">Enable Tracking</label>
-              <label class="toggle">
-                <input type="checkbox" id="tracking-toggle" checked>
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="setting-item">
-              <label class="setting-label">Sensitivity</label>
-              <input type="range" class="setting-slider" id="sensitivity-slider" min="1" max="10" value="5">
-              <span class="setting-value" id="sensitivity-value">5</span>
-            </div>
-          </div>
-
-          <!-- AI Settings -->
-          <div class="settings-card">
-            <h3>AI Assistance</h3>
-            <div class="setting-item">
-              <label class="setting-label">Auto Assist</label>
-              <label class="toggle">
-                <input type="checkbox" id="auto-assist-toggle" checked>
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="setting-item">
-              <label class="setting-label">Difficulty Threshold</label>
-              <input type="range" class="setting-slider" id="threshold-slider" min="50" max="100" value="75">
-              <span class="setting-value" id="threshold-value">75%</span>
-            </div>
-          </div>
-
-          <!-- Privacy Settings -->
-          <div class="settings-card">
-            <h3>Privacy</h3>
-            <div class="setting-item">
-              <label class="setting-label">Store Data Locally</label>
-              <label class="toggle">
-                <input type="checkbox" id="local-storage-toggle" checked>
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="setting-item">
-              <label class="setting-label">Anonymous Analytics</label>
-              <label class="toggle">
-                <input type="checkbox" id="analytics-toggle" checked>
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Account Settings -->
-          <div class="settings-card">
-            <h3>Account</h3>
-            <div class="setting-item">
-              <label class="setting-label">Grade Level</label>
-              <select class="setting-select" id="grade-level-select">
-                <option value="5">Grade 5</option>
-                <option value="6">Grade 6</option>
-                <option value="7">Grade 7</option>
-                <option value="8" selected>Grade 8</option>
-                <option value="9">Grade 9</option>
-                <option value="10">Grade 10</option>
-                <option value="11">Grade 11</option>
-                <option value="12">Grade 12</option>
-                <option value="college">College</option>
-              </select>
-            </div>
-            <div class="setting-item">
-              <button class="btn btn-secondary" id="calibrate-btn">
-                🎯 Recalibrate Eyes
-              </button>
-            </div>
-          </div>
-
-          <div class="settings-actions">
-            <button class="btn btn-secondary" id="reset-settings-btn">
-              Reset to Defaults
-            </button>
-            <button class="btn btn-primary" id="save-settings-btn">
-              Save Settings
-            </button>
-          </div>
-        </div>
-      </section>
     </main>
+  </div>
+
+  <!-- Session Detail Modal -->
+  <style>#session-modal[hidden] { display: none !important; }</style>
+  <div id="session-modal" hidden style="position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;">
+    <div style="background:#fff;border-radius:14px;max-width:460px;width:100%;padding:22px 26px;box-shadow:0 20px 50px rgba(0,0,0,0.25);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 id="session-modal-title" style="margin:0;">Session Details</h3>
+        <button id="session-modal-close" style="border:none;background:none;font-size:24px;cursor:pointer;color:#666;">×</button>
+      </div>
+      <div id="session-modal-body" style="font-size:14px;line-height:1.8;color:#333;"></div>
+    </div>
   </div>
 
   <script src="dashboard.js"></script>

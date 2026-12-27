@@ -61,11 +61,48 @@ async function init() {
 
   await Promise.all([
     loadUserData(),
+    loadBaseline(),
     loadStats(),
     loadSessions(),
+    loadWeakSpots(),
     loadAnalytics(),
     updateInsights(),
   ]);
+}
+
+async function loadBaseline() {
+  const textEl = document.getElementById('baseline-summary-text');
+  if (!textEl) return;
+  try {
+    const resp = await fetch(`/api/calibration/get-baseline/${encodeURIComponent(currentUserId)}`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.success && data.baseline) {
+      const b = data.baseline;
+      textEl.textContent = `Calibrated (${b.sampleSize || 0} samples) — PBFD: ${Math.round(finite(b.pbfd))}ms · Regression Rate: ${(finite(b.pbr) * 100).toFixed(0)}% · Baseline Speed: ${Math.round(finite(b.pbrs))} WPM`;
+    }
+  } catch { /* ignore */ }
+}
+
+async function loadWeakSpots() {
+  const container = document.getElementById('weak-spots-container');
+  if (!container) return;
+  try {
+    const data = await fetchJson(`/api/data/weak-spots/${encodeURIComponent(currentUserId)}`);
+    if (!data.success || !Array.isArray(data.breakdown)) return;
+    container.innerHTML = data.breakdown
+      .map(
+        (item) => `
+      <div class="weak-spot-item">
+        <div class="weak-spot-name">${item.label}</div>
+        <div class="weak-spot-bar">
+          <div class="weak-spot-fill" style="width: ${item.score}%"></div>
+        </div>
+        <div class="weak-spot-score">${item.score}%</div>
+      </div>`
+      )
+      .join('');
+  } catch { /* keep defaults */ }
 }
 
 // Setup navigation
@@ -74,6 +111,9 @@ function setupNavigation() {
   
   navItems.forEach(item => {
     item.addEventListener('click', (e) => {
+      if (item.classList.contains('external-link')) {
+        return; // Allow normal navigation to Live Reader / Settings
+      }
       e.preventDefault();
       
       // Update active nav
@@ -302,7 +342,7 @@ function initComparisonChart() {
 // Load user data
 async function loadUserData() {
   try {
-    const data = await fetchJson(`http://localhost:5000/api/user/profile/${currentUserId}`);
+    const data = await fetchJson(`/api/user/profile/${currentUserId}`);
     
     if (data.success && data.profile) {
       updateUserProfile(data.profile);
@@ -315,7 +355,7 @@ async function loadUserData() {
 // Load stats
 async function loadStats() {
   try {
-    const data = await fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`);
+    const data = await fetchJson(`/api/data/stats/${currentUserId}`);
     
     if (data.success && data.stats) {
       updateStats(data.stats);
@@ -333,17 +373,20 @@ function updateStats(stats) {
   document.getElementById('stat-time').textContent = formatDuration(stats.totalDuration || 0);
 }
 
-// Load sessions
+// Load sessions (populates Reading Sessions + Practice History tables)
+let cachedSessions = [];
+
 async function loadSessions() {
   try {
-    const data = await fetchJson(`http://localhost:5000/api/data/history/${currentUserId}`);
-    
-    if (data.success && data.history) {
-      updateSessionsTable(data.history.history || []);
-    }
+    const data = await fetchJson(`/api/data/sessions/${encodeURIComponent(currentUserId)}?limit=50`);
+    const sessions = (data && data.success && Array.isArray(data.sessions)) ? data.sessions : [];
+    cachedSessions = sessions;
+    updateSessionsTable(sessions);
+    updatePracticeTable(sessions.filter((s) => s.mode === 'practice' || s.mode === 'ar-drill'));
   } catch (error) {
     console.error('Failed to load sessions:', error);
     updateSessionsTable([]);
+    updatePracticeTable([]);
   }
 }
 
@@ -352,26 +395,76 @@ function updateSessionsTable(sessions) {
   const tbody = document.getElementById('sessions-tbody');
   
   if (!sessions || sessions.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #999;">No sessions yet</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #999;">No sessions yet — open the Live Reader to log your first session</td></tr>';
     return;
   }
   
-  tbody.innerHTML = sessions.map(session => `
+  tbody.innerHTML = sessions.map((session, idx) => {
+    const diff = session.avgDifficulty !== undefined
+      ? session.avgDifficulty
+      : (Array.isArray(session.difficultyScores) && session.difficultyScores.length
+        ? session.difficultyScores.reduce((a, b) => a + b, 0) / session.difficultyScores.length
+        : 0);
+    return `
     <tr>
-      <td>${formatDate(session.date)}</td>
-      <td>${session.sessions || 0} sessions</td>
+      <td>${formatDate(session.startTime || session.savedAt)}</td>
+      <td>${formatDuration(session.duration || 0)}</td>
       <td>${formatNumber(session.wordsRead || 0)}</td>
-      <td>${Math.round(session.avgWPM || 0)}</td>
+      <td>${Math.round(session.wpm || 0)}</td>
       <td>
-        <span class="difficulty-badge ${getDifficultyClass(session.avgDifficulty || 0)}">
-          ${Math.round(session.avgDifficulty || 0)}%
+        <span class="difficulty-badge ${getDifficultyClass(diff)}">
+          ${Math.round(diff)}%
         </span>
       </td>
       <td>
-        <button class="btn btn-secondary btn-sm">View</button>
+        <button class="btn btn-secondary btn-sm view-session-btn" data-index="${idx}">View</button>
       </td>
+    </tr>`;
+  }).join('');
+
+  tbody.querySelectorAll('.view-session-btn').forEach((btn) => {
+    btn.addEventListener('click', () => openSessionModal(cachedSessions[Number(btn.dataset.index)]));
+  });
+}
+
+function updatePracticeTable(practiceSessions) {
+  const tbody = document.getElementById('practice-tbody');
+  const countEl = document.getElementById('stat-practice-sessions');
+  if (countEl) countEl.textContent = String(practiceSessions.length);
+  if (!tbody) return;
+  if (!practiceSessions.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #999;">No practice sessions yet</td></tr>';
+    return;
+  }
+  tbody.innerHTML = practiceSessions.map((s) => `
+    <tr>
+      <td>${formatDate(s.startTime || s.savedAt)}</td>
+      <td>${s.passageTitle || (s.mode === 'ar-drill' ? 'AR Word Drill' : 'Practice Passage')}</td>
+      <td>${s.accuracy !== undefined ? Math.round(s.accuracy) + '%' : '—'}</td>
+      <td>${Math.round(s.wpm || 0)}</td>
+      <td>${formatDuration(s.duration || 0)}</td>
     </tr>
   `).join('');
+}
+
+function openSessionModal(session) {
+  if (!session) return;
+  const modal = document.getElementById('session-modal');
+  const title = document.getElementById('session-modal-title');
+  const body = document.getElementById('session-modal-body');
+  if (!modal || !body) return;
+  title.textContent = session.passageTitle || (session.mode === 'ar-drill' ? 'AR AI Practice Drill' : 'Reading Session');
+  const diff = session.avgDifficulty !== undefined ? Math.round(session.avgDifficulty) : 0;
+  body.innerHTML = `
+    <div><strong>Date:</strong> ${formatDate(session.startTime || session.savedAt)}</div>
+    <div><strong>Mode:</strong> ${session.mode || 'reading'}</div>
+    <div><strong>Words Read:</strong> ${formatNumber(session.wordsRead || 0)}</div>
+    <div><strong>Reading Speed:</strong> ${Math.round(session.wpm || 0)} WPM</div>
+    <div><strong>Duration:</strong> ${formatDuration(session.duration || 0)}</div>
+    <div><strong>Average Difficulty:</strong> ${diff}%</div>
+    <div><strong>Regressions:</strong> ${session.regressions ?? 0}</div>
+  `;
+  modal.hidden = false;
 }
 
 // Generate heatmap (sample grid — used when there is no history yet)
@@ -394,10 +487,10 @@ function generateHeatmap() {
 async function loadAnalytics() {
   try {
     const [historyData, improvementData, heatmapData, statsData] = await Promise.all([
-      fetchJson(`http://localhost:5000/api/data/history/${currentUserId}?days=30`),
-      fetchJson(`http://localhost:5000/api/analytics/improvement/${currentUserId}`),
-      fetchJson(`http://localhost:5000/api/analytics/heatmap/${currentUserId}?days=28`),
-      fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`),
+      fetchJson(`/api/data/history/${currentUserId}?days=30`),
+      fetchJson(`/api/analytics/improvement/${currentUserId}`),
+      fetchJson(`/api/analytics/heatmap/${currentUserId}?days=28`),
+      fetchJson(`/api/data/stats/${currentUserId}`),
     ]);
 
     const days = ((historyData.history || {}).history || [])
@@ -568,7 +661,7 @@ function updateActivity(days) {
 async function updateInsights() {
   try {
     const [statsData, stored] = await Promise.all([
-      fetchJson(`http://localhost:5000/api/data/stats/${currentUserId}`),
+      fetchJson(`/api/data/stats/${currentUserId}`),
       storageGet(['difficultyTriggers']),
     ]);
 
@@ -615,41 +708,31 @@ async function updateInsights() {
 
 // Setup event listeners
 function setupEventListeners() {
-  // Start reading button (goes through the service worker so the backend
-  // session starts too, and the page is notified to begin collecting gaze)
-  document.getElementById('start-reading-btn').addEventListener('click', async () => {
-    try {
-      const userId = await getUserId();
-      const response = await chrome.runtime.sendMessage({ type: 'START_TRACKING', userId });
-
-      if (response && response.success) {
-        if (response.tabNotified === false) {
-          showNotification('This page cannot be tracked — open a regular web page', 'info');
-        } else {
-          showNotification('Eye tracking started', 'success');
-        }
-        if (response.calibration === false) {
-          showNotification('Tip: calibrate your eyes to enable difficulty detection', 'info');
-        }
-      } else {
-        showNotification(
-          'Could not start tracking: ' +
-            ((response && (response.error || response.hint)) || 'unknown error'),
-          'error'
-        );
-      }
-    } catch (error) {
-      showNotification('Could not start tracking: ' + error.message, 'error');
-    }
+  // Start reading button — launches Live Reader in standalone web mode
+  document.getElementById('start-reading-btn').addEventListener('click', () => {
+    window.location.href = chrome.runtime.getURL('reader/reader.html?autostart=1');
   });
-  
-  // Export button
-  document.getElementById('export-btn').addEventListener('click', exportData);
+
+  const overviewCalBtn = document.getElementById('overview-calibrate-btn');
+  if (overviewCalBtn) {
+    overviewCalBtn.addEventListener('click', () => {
+      window.location.href = chrome.runtime.getURL('reader/reader.html?calibrate=1');
+    });
+  }
+
+  const sessionModalClose = document.getElementById('session-modal-close');
+  if (sessionModalClose) {
+    sessionModalClose.addEventListener('click', () => {
+      document.getElementById('session-modal').hidden = true;
+    });
+  }
   
   // Refresh data button
   document.getElementById('refresh-data-btn').addEventListener('click', () => {
+    loadBaseline();
     loadStats();
     loadSessions();
+    loadWeakSpots();
     loadAnalytics();
     updateInsights();
   });
@@ -664,137 +747,10 @@ function setupEventListeners() {
     window.location.href = chrome.runtime.getURL('ar/ar-practice.html');
   });
   
-  // Settings sliders
-  document.getElementById('font-size-slider').addEventListener('input', (e) => {
-    document.getElementById('font-size-value').textContent = `${e.target.value}px`;
-  });
-  
-  document.getElementById('line-spacing-slider').addEventListener('input', (e) => {
-    document.getElementById('line-spacing-value').textContent = e.target.value;
-  });
-  
-  document.getElementById('sensitivity-slider').addEventListener('input', (e) => {
-    document.getElementById('sensitivity-value').textContent = e.target.value;
-  });
-  
-  document.getElementById('threshold-slider').addEventListener('input', (e) => {
-    document.getElementById('threshold-value').textContent = `${e.target.value}%`;
-  });
-  
-  // Save settings
-  document.getElementById('save-settings-btn').addEventListener('click', saveSettings);
-  
-  // Reset settings
-  document.getElementById('reset-settings-btn').addEventListener('click', resetSettings);
-  
-  // Calibrate button
-  document.getElementById('calibrate-btn').addEventListener('click', async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) {
-        showNotification('Calibration failed: no active tab', 'error');
-        return;
-      }
-
-      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
-
-      const response = await chrome.tabs.sendMessage(tab.id, {
-        type: 'START_CALIBRATION',
-      });
-
-      if (response && response.success) {
-        showNotification('Calibration complete!', 'success');
-      } else {
-        showNotification(
-          'Calibration failed: ' +
-            ((response && response.error) || 'content script unreachable — reload the page'),
-          'error'
-        );
-      }
-    } catch (error) {
-      showNotification('Calibration failed: ' + error.message, 'error');
-    }
-  });
-  
   // Session search
   document.getElementById('session-search').addEventListener('input', (e) => {
     filterSessions(e.target.value);
   });
-}
-
-// Export data
-function exportData() {
-  const data = {
-    exportDate: new Date().toISOString(),
-    stats: {
-      totalWords: document.getElementById('stat-total-words').textContent,
-      avgWPM: document.getElementById('stat-avg-wpm').textContent,
-      accuracy: document.getElementById('stat-accuracy').textContent,
-    }
-  };
-  
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `gaze-to-context-export-${new Date().toISOString().split('T')[0]}.json`;
-  a.click();
-  
-  URL.revokeObjectURL(url);
-}
-
-// Save settings
-async function saveSettings() {
-  // Merge with existing settings so font/reading options set elsewhere are kept
-  const stored = await chrome.storage.local.get(['settings']);
-  const settings = {
-    ...(stored.settings || {}),
-    fontSize: parseInt(document.getElementById('font-size-slider').value),
-    lineSpacing: parseFloat(document.getElementById('line-spacing-slider').value),
-    backgroundColor: document.getElementById('bg-color-picker').value,
-    readingMode: true,
-    trackingEnabled: document.getElementById('tracking-toggle').checked,
-    sensitivity: parseInt(document.getElementById('sensitivity-slider').value),
-    autoAssist: document.getElementById('auto-assist-toggle').checked,
-    difficultyThreshold: parseInt(document.getElementById('threshold-slider').value),
-    localStorage: document.getElementById('local-storage-toggle').checked,
-    analytics: document.getElementById('analytics-toggle').checked,
-    gradeLevel: document.getElementById('grade-level-select').value,
-  };
-  
-  chrome.storage.local.set({ settings }, () => {
-    showNotification('Settings saved!', 'success');
-  });
-}
-
-// Reset settings
-function resetSettings() {
-  document.getElementById('font-size-slider').value = 16;
-  document.getElementById('font-size-value').textContent = '16px';
-  
-  document.getElementById('line-spacing-slider').value = 1.5;
-  document.getElementById('line-spacing-value').textContent = '1.5';
-  
-  document.getElementById('bg-color-picker').value = '#f5f5dc';
-  
-  document.getElementById('tracking-toggle').checked = true;
-  
-  document.getElementById('sensitivity-slider').value = 5;
-  document.getElementById('sensitivity-value').textContent = '5';
-  
-  document.getElementById('auto-assist-toggle').checked = true;
-  
-  document.getElementById('threshold-slider').value = 75;
-  document.getElementById('threshold-value').textContent = '75%';
-  
-  document.getElementById('local-storage-toggle').checked = true;
-  
-  document.getElementById('analytics-toggle').checked = true;
-  
-  document.getElementById('grade-level-select').value = '8';
-  
-  showNotification('Settings reset to defaults', 'info');
 }
 
 // Filter sessions
@@ -837,9 +793,9 @@ function getDifficultyClass(score) {
 }
 
 function updateUserProfile(profile) {
-  // Update UI with profile data
-  if (profile.gradeLevel) {
-    document.getElementById('grade-level-select').value = profile.gradeLevel;
+  const levelEl = document.querySelector('.user-level');
+  if (levelEl && profile && profile.gradeLevel) {
+    levelEl.textContent = profile.gradeLevel === 'college' ? 'College' : `Grade ${profile.gradeLevel}`;
   }
 }
 

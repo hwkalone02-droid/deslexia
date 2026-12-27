@@ -151,41 +151,9 @@ function setupEventListeners() {
   // Dyslexia-friendly preset
   document.getElementById('dyslexia-preset-btn').addEventListener('click', applyDyslexiaPreset);
   
-  // AI practice launch buttons
-  document.getElementById('launch-ar-practice').addEventListener('click', () => {
-    window.open(chrome.runtime.getURL('ar/ar-practice.html'), '_blank');
-  });
-  document.getElementById('launch-passage-practice').addEventListener('click', () => {
-    window.open(chrome.runtime.getURL('practice/practice.html'), '_blank');
-  });
-  
   // Recalibrate button
-  document.getElementById('recalibrate-btn').addEventListener('click', async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) {
-        showNotification('Calibration failed: no active tab', 'error');
-        return;
-      }
-
-      showNotification('Calibrating… keep looking at the page for a few seconds', 'info');
-
-      const response = await chrome.tabs.sendMessage(tab.id, {
-        type: 'START_CALIBRATION',
-      });
-
-      if (response && response.success) {
-        showNotification('Calibration complete!', 'success');
-      } else {
-        showNotification(
-          'Calibration failed: ' +
-            ((response && response.error) || 'content script unreachable — reload the page'),
-          'error'
-        );
-      }
-    } catch (error) {
-      showNotification('Calibration failed: ' + error.message, 'error');
-    }
+  document.getElementById('recalibrate-btn').addEventListener('click', () => {
+    window.location.href = chrome.runtime.getURL('reader/reader.html?calibrate=1');
   });
   
   // Export button
@@ -295,20 +263,20 @@ async function exportData() {
   }
 }
 
-// Delete data
+// Delete data (no window.confirm — iframes may block it)
 async function deleteData() {
-  if (!confirm('Are you sure you want to delete all your data? This cannot be undone.')) {
-    return;
-  }
-  
   try {
+    const stored = await chrome.storage.local.get(['userId']);
+    const userId = stored.userId || 'anonymous';
     await chrome.storage.local.clear();
-    showNotification('All data deleted', 'success');
+    try {
+      await fetch(`/api/data/reset/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+    } catch { /* ignore if offline */ }
+    showNotification('All local and session data deleted', 'success');
     
-    // Reload settings with defaults
     setTimeout(() => {
       loadSettings();
-    }, 1000);
+    }, 600);
   } catch (error) {
     console.error('Failed to delete data:', error);
     showNotification('Failed to delete data', 'error');

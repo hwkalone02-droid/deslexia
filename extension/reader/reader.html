@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-to-Context Live Reader</title>
+  <link rel="stylesheet" href="../src/content/content-styles.css">
+  <link rel="stylesheet" href="reader.css">
+  <script src="../lib/chrome-shim.js"></script>
+</head>
+<body>
+  <!-- Subtle Corner Indicator (Difficulty 60-74) -->
+  <div id="corner-indicator" class="corner-indicator" hidden>
+    <span class="corner-dot"></span>
+    <span id="corner-text">Monitoring reading load…</span>
+  </div>
+
+  <!-- Live Kalman-smoothed gaze dot -->
+  <div id="gaze-dot" class="gaze-dot" hidden></div>
+
+  <!-- Calibration Overlay (9-Point Baseline Flow) -->
+  <div id="calibration-overlay" class="calibration-overlay" hidden>
+    <div class="calibration-card">
+      <h2>🎯 Calibrate Your Reading Baseline</h2>
+      <p id="calibration-instruction">
+        Click each glowing dot as it moves around the screen while keeping your eyes on it.
+        We use these samples to calculate your personal fixation duration (PBFD), regression rate (PBR), and reading speed (PBRS).
+      </p>
+      <div class="calibration-progress-bar">
+        <div id="calibration-progress-fill" class="calibration-progress-fill"></div>
+      </div>
+      <div class="calibration-meta">
+        <span id="calibration-step">0 / 9 points</span>
+        <span id="calibration-samples">0 gaze samples</span>
+      </div>
+      <div class="calibration-actions">
+        <button id="calibration-cancel-btn" class="btn btn-secondary">Cancel</button>
+      </div>
+    </div>
+    <button id="calibration-dot" class="calibration-dot" aria-label="Calibration target">
+      <span class="calibration-dot-num">1</span>
+    </button>
+  </div>
+
+  <!-- Custom Text Modal -->
+  <div id="custom-text-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Paste Your Own Article</h3>
+        <button id="custom-modal-close" class="modal-close">×</button>
+      </div>
+      <input id="custom-title-input" class="modal-input" type="text" placeholder="Article title (optional)">
+      <textarea id="custom-text-input" class="modal-textarea" rows="8" placeholder="Paste any paragraph or article here to read with live eye tracking and AI assistance…"></textarea>
+      <div class="modal-actions">
+        <button id="custom-modal-cancel" class="btn btn-secondary">Cancel</button>
+        <button id="custom-modal-apply" class="btn btn-primary">Load Text</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="reader-shell">
+    <!-- Main Reading Area -->
+    <main class="reader-main">
+      <header class="reader-header">
+        <div class="reader-brand">
+          <span class="brand-icon">👁️</span>
+          <div>
+            <h1>Gaze-to-Context Live Reader</h1>
+            <p class="brand-sub">60fps Kalman-smoothed tracking · 2s difficulty analysis · contextual AI help</p>
+          </div>
+        </div>
+        <div class="header-links">
+          <a href="../dashboard/dashboard.html" class="nav-pill">📊 Dashboard</a>
+          <a href="../practice/practice.html" class="nav-pill">🎯 Practice</a>
+          <a href="../ar/ar-practice.html" class="nav-pill">🥽 AR Mode</a>
+          <a href="../settings/settings.html" class="nav-pill">⚙️ Settings</a>
+        </div>
+      </header>
+
+      <!-- Passage Selector Toolbar -->
+      <div class="reader-toolbar">
+        <div class="toolbar-group">
+          <label for="passage-select" class="toolbar-label">Reading Passage</label>
+          <select id="passage-select" class="toolbar-select">
+            <option value="0">The Wonders of the Ocean (Science)</option>
+            <option value="1">How Your Brain Builds Reading Speed (Neuroscience)</option>
+            <option value="2">Cities Powered by Sun and Wind (Environment)</option>
+          </select>
+          <button id="paste-text-btn" class="btn btn-secondary btn-sm">📝 Paste Text</button>
+        </div>
+        <div class="toolbar-group">
+          <span id="baseline-badge" class="baseline-badge">Baseline: Not Calibrated</span>
+          <button id="toggle-panel-btn" class="btn btn-secondary btn-sm">Hide Panel</button>
+        </div>
+      </div>
+
+      <!-- Difficulty & Detection Live Strip -->
+      <div class="detection-strip">
+        <div class="detection-meter-wrap">
+          <div class="detection-label-row">
+            <span>Real-Time Difficulty Score</span>
+            <strong id="strip-difficulty">0 / 100</strong>
+          </div>
+          <div class="detection-bar">
+            <div id="strip-difficulty-fill" class="detection-fill"></div>
+            <span class="threshold-tick" style="left: 60%" title="60: Indicator"></span>
+            <span class="threshold-tick" style="left: 75%" title="75: Highlight"></span>
+            <span class="threshold-tick" style="left: 90%" title="90: AI Overlay"></span>
+          </div>
+        </div>
+        <div class="detection-meta">
+          <span id="strip-tier" class="tier-chip low">Normal Reading</span>
+          <span id="strip-fixation" class="meta-text">Fixation: — ms</span>
+          <span id="strip-zscores" class="meta-text">Δ: —</span>
+        </div>
+      </div>
+
+      <!-- Article Surface -->
+      <article id="reading-surface" class="reading-surface">
+        <div class="article-header">
+          <h2 id="article-title">The Wonders of the Ocean</h2>
+          <p class="article-tip">
+            Start tracking, then glide your pointer (or webcam gaze) across each sentence as you read. Hover/pause longer or move backward to trigger real-time difficulty detection, or click any sentence for instant AI help.
+          </p>
+        </div>
+        <div id="article-body" class="article-body"></div>
+      </article>
+
+      <!-- Bottom Quick Action Bar -->
+      <div class="reader-footer-bar">
+        <div id="status-message" class="status-message">Ready — click Start Tracking or Calibrate Eyes to begin.</div>
+        <div class="footer-actions">
+          <button id="simulate-struggle-btn" class="btn btn-secondary btn-sm">💡 Get Help on Current Sentence</button>
+          <button id="finish-session-btn" class="btn btn-primary btn-sm">✓ Save Session to Dashboard</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Live Side Panel -->
+    <aside id="live-sidepanel" class="live-sidepanel">
+      <div class="sp-header">
+        <div class="sp-logo">
+          <span>👁️</span>
+          <span>Live Side Panel</span>
+        </div>
+        <span id="sp-status-dot" class="sp-status-dot"></span>
+      </div>
+
+      <div class="sp-status-row">
+        <span id="sp-tracking-label">Tracking: Off</span>
+        <strong id="sp-difficulty-val">0%</strong>
+      </div>
+
+      <div class="sp-actions">
+        <button id="sp-start-btn" class="sp-btn primary">▶️ Start</button>
+        <button id="sp-stop-btn" class="sp-btn secondary" disabled>⏹️ Stop</button>
+      </div>
+
+      <div class="sp-section">
+        <h3 class="sp-section-title">Current Session</h3>
+        <div class="sp-metrics-grid">
+          <div class="sp-metric">
+            <div id="sp-wpm" class="sp-metric-val">0</div>
+            <div class="sp-metric-lbl">WPM</div>
+          </div>
+          <div class="sp-metric">
+            <div id="sp-words" class="sp-metric-val">0</div>
+            <div class="sp-metric-lbl">Words</div>
+          </div>
+          <div class="sp-metric">
+            <div id="sp-time" class="sp-metric-val">0:00</div>
+            <div class="sp-metric-lbl">Time</div>
+          </div>
+          <div class="sp-metric">
+            <div id="sp-regressions" class="sp-metric-val">0</div>
+            <div class="sp-metric-lbl">Regressions</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sp-section">
+        <h3 class="sp-section-title">Personal Baseline</h3>
+        <div id="sp-baseline-grid" class="sp-baseline-grid">
+          <div><span>PBFD</span><strong id="sp-pbfd">—</strong></div>
+          <div><span>PBR</span><strong id="sp-pbr">—</strong></div>
+          <div><span>PBRS</span><strong id="sp-pbrs">—</strong></div>
+        </div>
+        <button id="sp-calibrate-btn" class="sp-btn outline full">🎯 Calibrate Eyes</button>
+      </div>
+
+      <div class="sp-section">
+        <h3 class="sp-section-title">Gaze Source</h3>
+        <div class="sp-source-toggle">
+          <button id="source-webcam-btn" class="source-btn active" data-source="webcam">Webcam Eyes</button>
+          <button id="source-pointer-btn" class="source-btn" data-source="pointer">Pointer Gaze</button>
+        </div>
+        <div id="sp-eye-status" style="font-size:11px;color:#475467;background:#f8f9fc;border-radius:6px;padding:7px 9px;margin-bottom:8px;line-height:1.4;">
+          Camera idle — click Start or Calibrate Eyes.
+        </div>
+        <div class="sp-toggle-row">
+          <span>Show Gaze Dot</span>
+          <label class="toggle">
+            <input type="checkbox" id="sp-gaze-dot-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="sp-section">
+        <h3 class="sp-section-title">Assistance</h3>
+        <div class="sp-toggle-row">
+          <span>Reading Mode</span>
+          <label class="toggle">
+            <input type="checkbox" id="sp-reading-mode-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="sp-toggle-row">
+          <span>Auto AI Assist</span>
+          <label class="toggle">
+            <input type="checkbox" id="sp-ai-assist-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="sp-toggle-row">
+          <span>Highlight Text</span>
+          <label class="toggle">
+            <input type="checkbox" id="sp-highlight-toggle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Non-Intrusive AI Intervention Overlay -->
+  <div id="ai-overlay" class="gaze-context-overlay" hidden>
+    <div class="gaze-context-panel">
+      <div class="gaze-context-header">
+        <span class="gaze-context-icon">💡</span>
+        <span class="gaze-context-title">AI Reading Assistance</span>
+        <button id="ai-overlay-close" class="gaze-context-close">×</button>
+      </div>
+      <div id="ai-overlay-content" class="gaze-context-content">
+        <div class="gaze-context-loading">
+          <div class="gaze-context-spinner"></div>
+          <span>Analyzing sentence context…</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="reader-toast" class="reader-toast" hidden></div>
+
+  <script src="../lib/eye-tracker.js"></script>
+  <script src="reader.js"></script>
+</body>
+</html>

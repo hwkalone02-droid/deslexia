@@ -299,11 +299,10 @@
   // CSPs can't block it (remote CDN scripts are frequently rejected)
   function injectWebGazer() {
     const script = document.createElement('script');
-    script.src = chrome.runtime.getURL('lib/webgazer.js');
+    script.src = chrome.runtime.getURL('lib/eye-tracker.js');
     script.onerror = () => {
-      // Last resort: original CDN on pages without a strict CSP
       script.onerror = null;
-      script.src = 'https://webgazer.cs.brown.edu/webgazer.js';
+      console.warn('Gaze-to-Context: failed to load bundled eye-tracker.js');
     };
     script.onload = () => {
       window.webgazer.setGazeListener((data, timestamp) => {

@@ -6,7 +6,9 @@
 (function () {
   'use strict';
 
-  const API_BASE_URL = 'http://localhost:5000';
+  const API_BASE_URL = (typeof window !== 'undefined' && window.location && window.location.origin && !window.location.origin.startsWith('chrome-extension'))
+    ? window.location.origin
+    : 'http://localhost:5000';
 
   // Presentation ladder: higher level = trickier presentation
   const PRESENTATIONS = [

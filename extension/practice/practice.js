@@ -93,7 +93,7 @@
       const timer = setTimeout(() => controller.abort(), 6000);
       
       try {
-        const response = await fetch('http://localhost:5000/api/practice/generate', {
+        const response = await fetch('/api/practice/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -371,13 +371,16 @@
     
     // Fetch assistance from backend
     try {
-      const response = await fetch('http://localhost:5000/api/llm/assistance', {
+      const storedSettings = await storageGet(['settings']);
+      const provider = (storedSettings.settings && storedSettings.settings.llmProvider) || null;
+      const response = await fetch('/api/llm/assistance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: await getUserId(),
           difficultyScore: state.difficultyScore,
           sentence: currentSentence,
+          provider,
           gazeMetrics: {
             cfd: 200,
             crs: calculateWPM(),
@@ -543,7 +546,7 @@
     try {
       const userId = await getUserId();
       
-      await fetch('http://localhost:5000/api/data/save-reading', {
+      await fetch('/api/data/save-reading', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

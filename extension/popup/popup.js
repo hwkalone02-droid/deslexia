@@ -65,6 +65,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Functions
   async function startTracking() {
+    if (!window.chrome?.runtime?.id) {
+      window.location.href = '/reader/reader.html?autostart=1';
+      return;
+    }
     try {
       const response = await sendMessage({
         type: 'START_TRACKING',
@@ -120,6 +124,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function calibrate() {
+    if (!window.chrome?.runtime?.id) {
+      window.location.href = '/reader/reader.html?calibrate=1';
+      return;
+    }
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
