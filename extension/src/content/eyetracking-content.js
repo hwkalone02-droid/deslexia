@@ -229,6 +229,14 @@
     calBtn.style.cssText = 'border:1px solid rgba(16,185,129,0.55);border-radius:999px;background:rgba(16,185,129,0.18);color:#d1fae5;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
     calBtn.addEventListener('click', () => openOnPageCalibration());
 
+    const fontBtn = document.createElement('button');
+    fontBtn.id = 'gaze-context-font-btn';
+    fontBtn.type = 'button';
+    fontBtn.title = 'Customize font family, size, spacing, weight & colors';
+    fontBtn.textContent = 'Aa';
+    fontBtn.style.cssText = 'border:1px solid rgba(148,163,184,0.45);border-radius:999px;background:rgba(30,41,59,0.9);color:#f8fafc;font-size:11px;font-weight:700;padding:3px 8px;cursor:pointer;';
+    fontBtn.addEventListener('click', () => toggleFontPanel());
+
     const helpBtn = document.createElement('button');
     helpBtn.type = 'button';
     helpBtn.textContent = 'Help';
@@ -252,11 +260,206 @@
     pill.appendChild(label);
     pill.appendChild(camBtn);
     pill.appendChild(calBtn);
+    pill.appendChild(fontBtn);
     pill.appendChild(helpBtn);
     pill.appendChild(stopBtn);
     (document.body || document.documentElement).appendChild(pill);
 
     createGazeDot();
+  }
+
+  function applyLiveFontPatch(patch) {
+    const next = { ...(state.settings || {}), ...patch, readingMode: true };
+    state.settings = next;
+    applyReadingMode(next);
+    try {
+      chrome.storage.local.set({ settings: next });
+    } catch { /* ignore */ }
+  }
+
+  function toggleFontPanel() {
+    const existing = document.getElementById('g2c-font-panel');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+
+    const s = state.settings || {};
+    const panel = document.createElement('div');
+    panel.id = 'g2c-font-panel';
+    panel.style.cssText = `
+      position: fixed;
+      bottom: 58px;
+      left: 16px;
+      width: 288px;
+      max-height: calc(100vh - 84px);
+      overflow-y: auto;
+      z-index: 2147483646;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      border: 1px solid rgba(99, 102, 241, 0.55);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(10px);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    `;
+
+    const hdr = document.createElement('div');
+    hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:13px;';
+    const title = document.createElement('span');
+    title.textContent = 'Font & Text Controls';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.style.cssText = 'border:none;background:none;color:#cbd5e1;font-size:18px;line-height:1;cursor:pointer;padding:0 2px;';
+    close.addEventListener('click', () => panel.remove());
+    hdr.appendChild(title);
+    hdr.appendChild(close);
+    panel.appendChild(hdr);
+
+    // Font family selector
+    const famWrap = document.createElement('label');
+    famWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:11px;color:#cbd5e1;';
+    famWrap.textContent = 'Font Family';
+    const select = document.createElement('select');
+    select.style.cssText = 'width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,0.4);background:#1e293b;color:#f8fafc;font-size:12px;';
+    const fonts = [
+      ['Georgia', 'Georgia'],
+      ['Arial', 'Arial'],
+      ['Verdana', 'Verdana'],
+      ['Times New Roman', 'Times New Roman'],
+      ['Courier New', 'Courier New'],
+      ['Comic Sans MS', 'Comic Sans MS'],
+      ['OpenDyslexic', 'OpenDyslexic (dyslexia)'],
+      ['Atkinson Hyperlegible', 'Atkinson Hyperlegible'],
+      ['Lexend', 'Lexend (reading support)'],
+    ];
+    fonts.forEach(([val, lbl]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      if ((s.fontFamily || 'Georgia') === val) opt.selected = true;
+      select.appendChild(opt);
+    });
+    select.addEventListener('change', () => applyLiveFontPatch({ fontFamily: select.value }));
+    famWrap.appendChild(select);
+    panel.appendChild(famWrap);
+
+    // Sliders helper
+    const addSlider = (labelText, key, min, max, step, unit, fallback) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;flex-direction:column;gap:3px;';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = labelText;
+      const valEl = document.createElement('span');
+      const cur = s[key] != null && !isNaN(parseFloat(s[key])) ? parseFloat(s[key]) : fallback;
+      valEl.style.cssText = 'font-weight:700;color:#e2e8f0;';
+      valEl.textContent = `${cur}${unit}`;
+      top.appendChild(nameEl);
+      top.appendChild(valEl);
+
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(cur);
+      input.style.cssText = 'width:100%;accent-color:#6366f1;cursor:pointer;';
+      input.addEventListener('input', () => {
+        const v = parseFloat(input.value);
+        valEl.textContent = `${v}${unit}`;
+        applyLiveFontPatch({ [key]: v });
+      });
+
+      row.appendChild(top);
+      row.appendChild(input);
+      panel.appendChild(row);
+    };
+
+    addSlider('Font Size', 'fontSize', 12, 32, 1, 'px', 18);
+    addSlider('Line Spacing', 'lineSpacing', 1.0, 3.0, 0.1, '', 1.8);
+    addSlider('Word Spacing', 'wordSpacing', 0, 8, 0.5, 'px', 2);
+    addSlider('Letter Spacing', 'letterSpacing', 0, 6, 0.5, 'px', 0);
+
+    // Font Weight quick buttons
+    const wWrap = document.createElement('div');
+    wWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:11px;color:#cbd5e1;';
+    const wLbl = document.createElement('span');
+    wLbl.textContent = 'Font Weight';
+    const wRow = document.createElement('div');
+    wRow.style.cssText = 'display:flex;gap:5px;';
+    const curW = String(s.fontWeight || '400');
+    const wBtns = [];
+    [['400', 'Normal'], ['500', 'Med'], ['600', 'Semi'], ['700', 'Bold']].forEach(([val, lbl]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = lbl;
+      const active = curW === val;
+      b.style.cssText = `flex:1;padding:4px 0;border-radius:7px;font-size:11px;font-weight:${val};cursor:pointer;border:1px solid ${active ? '#6366f1' : 'rgba(148,163,184,0.35)'};background:${active ? '#4f46e5' : '#1e293b'};color:#f8fafc;`;
+      b.addEventListener('click', () => {
+        wBtns.forEach((x) => {
+          x.btn.style.background = x.val === val ? '#4f46e5' : '#1e293b';
+          x.btn.style.borderColor = x.val === val ? '#6366f1' : 'rgba(148,163,184,0.35)';
+        });
+        applyLiveFontPatch({ fontWeight: val });
+      });
+      wBtns.push({ btn: b, val });
+      wRow.appendChild(b);
+    });
+    wWrap.appendChild(wLbl);
+    wWrap.appendChild(wRow);
+    panel.appendChild(wWrap);
+
+    // Quick Page Theme swatches (Background + Text color)
+    const tWrap = document.createElement('div');
+    tWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:11px;color:#cbd5e1;';
+    const tLbl = document.createElement('span');
+    tLbl.textContent = 'Page Theme';
+    const tRow = document.createElement('div');
+    tRow.style.cssText = 'display:flex;gap:6px;';
+    [
+      ['#ffffff', '#111827', 'White'],
+      ['#f5f5dc', '#2c2c2c', 'Cream'],
+      ['#fff8d6', '#1f2937', 'Warm'],
+      ['#eaf4ff', '#0f172a', 'Blue'],
+      ['#1e293b', '#f8fafc', 'Dark'],
+    ].forEach(([bg, fg, lbl]) => {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.title = lbl;
+      sw.textContent = 'A';
+      sw.style.cssText = `flex:1;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,0.5);background:${bg};color:${fg};font-weight:700;font-size:12px;cursor:pointer;`;
+      sw.addEventListener('click', () => applyLiveFontPatch({ backgroundColor: bg, textColor: fg }));
+      tRow.appendChild(sw);
+    });
+    tWrap.appendChild(tLbl);
+    tWrap.appendChild(tRow);
+    panel.appendChild(tWrap);
+
+    // Reset page button
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.textContent = 'Reset Page Font & Theme';
+    resetBtn.style.cssText = 'width:100%;padding:6px;border-radius:8px;border:1px solid rgba(148,163,184,0.4);background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:600;cursor:pointer;margin-top:2px;';
+    resetBtn.addEventListener('click', () => {
+      const off = { ...(state.settings || {}), readingMode: false };
+      state.settings = off;
+      restoreReadingMode();
+      try {
+        chrome.storage.local.set({ settings: off });
+      } catch { /* ignore */ }
+      panel.remove();
+    });
+    panel.appendChild(resetBtn);
+
+    (document.body || document.documentElement).appendChild(panel);
   }
 
   function createGazeDot() {
@@ -374,6 +577,8 @@
       const el = document.getElementById(id);
       if (el) el.classList.add('gaze-context-hidden');
     });
+    const fontPanel = document.getElementById('g2c-font-panel');
+    if (fontPanel) fontPanel.remove();
   }
 
   function isExtensionRelay() {
@@ -1557,6 +1762,9 @@
     if (!isNaN(lineSpacing)) rules.push(`line-height: ${lineSpacing};`);
     if (!isNaN(wordSpacing)) rules.push(`word-spacing: ${wordSpacing}px;`);
     if (!isNaN(letterSpacing)) rules.push(`letter-spacing: ${letterSpacing}px;`);
+    if (['400', '500', '600', '700'].includes(String(settings.fontWeight))) {
+      rules.push(`font-weight: ${String(settings.fontWeight)};`);
+    }
     const typography = rules.map(r => r.replace(/;$/, '') + ' !important;').join(' ');
     
     let css = '';
@@ -1566,17 +1774,19 @@
     // Dark backgrounds automatically get light text unless the user picked a color
     const textColor = settings.textColor ||
       (isDarkColor(settings.backgroundColor) ? '#f5f5f5' : null);
+    const uiExclude = ':not(#gaze-context-overlay):not(#gaze-context-overlay *):not([id^="gaze-context"]):not([id^="gaze-context"] *):not([id^="g2c-"]):not([id^="g2c-"] *):not([class*="gaze-context"]):not([class*="gaze-context"] *)';
     if (textColor) {
       css += `html, body { color: ${textColor} !important; }\n`;
+      css += `body :is(${READING_TEXT_SELECTOR}, ${READING_HEADING_SELECTOR})${uiExclude} { color: ${textColor} !important; }\n`;
     }
     if (typography) {
       css += `html, body { ${typography} }\n`;
       // Apply to reading text so the settings work even when sites set their own sizes...
-      css += `body :is(${READING_TEXT_SELECTOR}) { ${typography} }\n`;
+      css += `body :is(${READING_TEXT_SELECTOR})${uiExclude} { ${typography} }\n`;
       // ...but headings keep their own size, only the typeface/spacing is unified
       const headingRules = rules.filter(r => !r.startsWith('font-size:'))
         .map(r => r.replace(/;$/, '') + ' !important;').join(' ');
-      if (headingRules) css += `body :is(${READING_HEADING_SELECTOR}) { ${headingRules} }\n`;
+      if (headingRules) css += `body :is(${READING_HEADING_SELECTOR})${uiExclude} { ${headingRules} }\n`;
     }
     
     let style = document.getElementById(READING_STYLE_ID);
