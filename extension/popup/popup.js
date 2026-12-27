@@ -363,31 +363,33 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function showNotification(message, type) {
+    document.querySelectorAll('.notification').forEach((n) => n.remove());
     // Create notification element
     const notification = document.createElement('div');
     notification.className = `notification notification-${type}`;
     notification.textContent = message;
     notification.style.cssText = `
       position: fixed;
-      top: 10px;
+      bottom: 12px;
       left: 50%;
       transform: translateX(-50%);
-      padding: 10px 20px;
+      width: calc(100% - 24px);
+      text-align: center;
+      padding: 8px 12px;
       border-radius: 8px;
       background: ${type === 'success' ? '#28a745' : type === 'error' ? '#dc3545' : '#17a2b8'};
       color: white;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 500;
       z-index: 10000;
-      animation: slideIn 0.3s ease-out;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
     `;
     
     document.body.appendChild(notification);
     
     // Remove after 3 seconds
     setTimeout(() => {
-      notification.style.animation = 'slideOut 0.3s ease-out';
-      setTimeout(() => notification.remove(), 300);
+      notification.remove();
     }, 3000);
   }
 });
