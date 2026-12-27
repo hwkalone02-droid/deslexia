@@ -37,6 +37,13 @@
     baseline: null,
     gazeSource: 'pointer', // 'webcam' | 'pointer'
     eyeTrackerActive: false,
+    eyeWord: null,
+    eyeSentence: '',
+    cursorWord: null,
+    cursorSentence: '',
+    eyeKalman: null,
+    cursorKalman: null,
+    lastEyePoint: null,
     lastPointerPoint: null,
     pointerListenerAttached: false,
     lastTrackerError: '',
@@ -208,6 +215,14 @@
       updateStatusPill(calculateReadingMetrics());
     });
 
+    const calBtn = document.createElement('button');
+    calBtn.id = 'gaze-context-cal-btn';
+    calBtn.type = 'button';
+    calBtn.title = 'Quick 5-point eyeball calibration on this page';
+    calBtn.textContent = 'Cal';
+    calBtn.style.cssText = 'border:1px solid rgba(16,185,129,0.55);border-radius:999px;background:rgba(16,185,129,0.18);color:#d1fae5;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
+    calBtn.addEventListener('click', () => openOnPageCalibration());
+
     const helpBtn = document.createElement('button');
     helpBtn.type = 'button';
     helpBtn.textContent = 'Help';
@@ -230,6 +245,7 @@
     pill.appendChild(dot);
     pill.appendChild(label);
     pill.appendChild(camBtn);
+    pill.appendChild(calBtn);
     pill.appendChild(helpBtn);
     pill.appendChild(stopBtn);
     (document.body || document.documentElement).appendChild(pill);
@@ -238,44 +254,233 @@
   }
 
   function createGazeDot() {
-    if (document.getElementById('g2c-gaze-dot')) return;
-    const gazeDot = document.createElement('div');
-    gazeDot.id = 'g2c-gaze-dot';
-    gazeDot.className = 'gaze-context-hidden';
-    gazeDot.style.cssText = `
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 14px;
-      height: 14px;
-      margin: -7px 0 0 -7px;
-      border-radius: 50%;
-      border: 2px solid #10b981;
-      background: rgba(16, 185, 129, 0.22);
-      box-shadow: 0 0 10px rgba(16, 185, 129, 0.55);
-      pointer-events: none;
-      z-index: 2147483644;
-      transform: translate3d(-100px, -100px, 0);
-      transition: transform 0.04s linear;
-    `;
-    (document.body || document.documentElement).appendChild(gazeDot);
+    const parent = document.body || document.documentElement;
+    if (!document.getElementById('g2c-gaze-dot')) {
+      const gazeDot = document.createElement('div');
+      gazeDot.id = 'g2c-gaze-dot';
+      gazeDot.className = 'gaze-context-hidden';
+      gazeDot.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 16px;
+        height: 16px;
+        margin: -8px 0 0 -8px;
+        border-radius: 50%;
+        border: 2.5px solid #10b981;
+        background: rgba(16, 185, 129, 0.25);
+        box-shadow: 0 0 12px rgba(16, 185, 129, 0.65);
+        pointer-events: none;
+        z-index: 2147483644;
+        transform: translate3d(-100px, -100px, 0);
+        transition: transform 0.05s linear;
+      `;
+      parent.appendChild(gazeDot);
+    }
+
+    if (!document.getElementById('g2c-cursor-dot')) {
+      const cursorDot = document.createElement('div');
+      cursorDot.id = 'g2c-cursor-dot';
+      cursorDot.className = 'gaze-context-hidden';
+      cursorDot.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 12px;
+        height: 12px;
+        margin: -6px 0 0 -6px;
+        border-radius: 50%;
+        border: 2px dashed #6366f1;
+        background: rgba(99, 102, 241, 0.14);
+        pointer-events: none;
+        z-index: 2147483643;
+        transform: translate3d(-100px, -100px, 0);
+      `;
+      parent.appendChild(cursorDot);
+    }
+
+    if (!document.getElementById('g2c-eye-word-box')) {
+      const eyeBox = document.createElement('div');
+      eyeBox.id = 'g2c-eye-word-box';
+      eyeBox.className = 'gaze-context-hidden';
+      eyeBox.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 0;
+        border-radius: 4px;
+        background: rgba(16, 185, 129, 0.22);
+        border-bottom: 2.5px solid #10b981;
+        pointer-events: none;
+        z-index: 2147483641;
+        transition: transform 0.06s linear, width 0.06s linear, height 0.06s linear;
+      `;
+      parent.appendChild(eyeBox);
+    }
+
+    if (!document.getElementById('g2c-cursor-word-box')) {
+      const cursorBox = document.createElement('div');
+      cursorBox.id = 'g2c-cursor-word-box';
+      cursorBox.className = 'gaze-context-hidden';
+      cursorBox.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 0;
+        border-radius: 4px;
+        background: rgba(99, 102, 241, 0.10);
+        border: 1.5px dashed rgba(99, 102, 241, 0.78);
+        pointer-events: none;
+        z-index: 2147483640;
+      `;
+      parent.appendChild(cursorBox);
+    }
   }
 
-  function updateGazeDot(x, y) {
-    const gazeDot = document.getElementById('g2c-gaze-dot');
-    if (!gazeDot) return;
-    if (!state.isTracking) {
-      gazeDot.classList.add('gaze-context-hidden');
+  function updateDotElement(id, x, y, visible) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!state.isTracking || !visible) {
+      el.classList.add('gaze-context-hidden');
       return;
     }
-    gazeDot.classList.remove('gaze-context-hidden');
-    const isWebcam = state.gazeSource === 'webcam';
-    gazeDot.style.borderColor = isWebcam ? '#10b981' : '#6366f1';
-    gazeDot.style.background = isWebcam ? 'rgba(16, 185, 129, 0.22)' : 'rgba(99, 102, 241, 0.20)';
-    gazeDot.style.boxShadow = isWebcam
-      ? '0 0 10px rgba(16, 185, 129, 0.55)'
-      : '0 0 8px rgba(99, 102, 241, 0.45)';
-    gazeDot.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    el.classList.remove('gaze-context-hidden');
+    el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+  }
+
+  function updateWordBox(id, rect) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!state.isTracking || !rect || rect.width <= 0 || rect.height <= 0) {
+      el.classList.add('gaze-context-hidden');
+      return;
+    }
+    el.classList.remove('gaze-context-hidden');
+    el.style.transform = `translate3d(${Math.round(rect.left - 2)}px, ${Math.round(rect.top - 1)}px, 0)`;
+    el.style.width = `${Math.round(rect.width + 4)}px`;
+    el.style.height = `${Math.round(rect.height + 2)}px`;
+  }
+
+  function hideTrackingOverlays() {
+    ['g2c-gaze-dot', 'g2c-cursor-dot', 'g2c-eye-word-box', 'g2c-cursor-word-box'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('gaze-context-hidden');
+    });
+  }
+
+  // On-page 5-point eyeball calibration so webcam gaze locks onto exact words
+  async function openOnPageCalibration() {
+    if (document.getElementById('g2c-calibration-overlay')) return;
+    if (!window.EyeTracker) {
+      state.lastTrackerError = 'EyeTracker not loaded';
+      updateStatusPill(calculateReadingMetrics());
+      return;
+    }
+    if (!state.eyeTrackerActive) {
+      await startGazeCollection();
+      if (!state.eyeTrackerActive) {
+        updateStatusPill(calculateReadingMetrics());
+        return;
+      }
+    }
+
+    const targets = [
+      { x: 0.5, y: 0.5, label: 'Center' },
+      { x: 0.14, y: 0.16, label: 'Top-Left' },
+      { x: 0.86, y: 0.16, label: 'Top-Right' },
+      { x: 0.14, y: 0.84, label: 'Bottom-Left' },
+      { x: 0.86, y: 0.84, label: 'Bottom-Right' },
+    ];
+    let step = 0;
+
+    window.EyeTracker.resetCalibration();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'g2c-calibration-overlay';
+    overlay.style.cssText = `
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(4px);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #f8fafc;
+    `;
+
+    const msg = document.createElement('div');
+    msg.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.95);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid rgba(16,185,129,0.55);white-space:nowrap;';
+    msg.textContent = `Look at the green dot and click it (1/${targets.length})`;
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.style.cssText = 'position:fixed;top:24px;right:24px;border:none;border-radius:999px;background:#334155;color:#f8fafc;font-size:12px;font-weight:600;padding:8px 14px;cursor:pointer;';
+
+    const targetBtn = document.createElement('button');
+    targetBtn.type = 'button';
+    targetBtn.style.cssText = `
+      position: fixed;
+      width: 34px;
+      height: 34px;
+      margin: -17px 0 0 -17px;
+      border-radius: 50%;
+      border: 3px solid #ffffff;
+      background: #10b981;
+      box-shadow: 0 0 0 8px rgba(16,185,129,0.32), 0 0 24px rgba(16,185,129,0.9);
+      cursor: pointer;
+    `;
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') cleanup();
+    };
+    const cleanup = () => {
+      window.removeEventListener('keydown', onKeyDown);
+      overlay.remove();
+    };
+    cancelBtn.addEventListener('click', cleanup);
+    window.addEventListener('keydown', onKeyDown);
+
+    const placeTarget = () => {
+      const t = targets[step];
+      targetBtn.style.left = `${Math.round(t.x * window.innerWidth)}px`;
+      targetBtn.style.top = `${Math.round(t.y * window.innerHeight)}px`;
+      msg.textContent = `Look at the green dot and click it (${step + 1}/${targets.length} · ${t.label})`;
+    };
+
+    targetBtn.addEventListener('click', () => {
+      const t = targets[step];
+      const sx = t.x * window.innerWidth;
+      const sy = t.y * window.innerHeight;
+      const ok = window.EyeTracker.recordCalibrationPoint(sx, sy);
+      if (!ok) {
+        msg.textContent = 'Face not detected yet — center your face in the camera box, then click the dot';
+        return;
+      }
+      // Take two extra slightly jittered samples for a steadier Ridge fit
+      window.EyeTracker.recordCalibrationPoint(sx, sy);
+      step += 1;
+      if (step < targets.length) {
+        placeTarget();
+      } else {
+        const fit = window.EyeTracker.fitCalibration();
+        cleanup();
+        if (fit && fit.ok) {
+          state.isCalibrated = true;
+          state.lastTrackerError = '';
+          const text = document.getElementById('gaze-context-pill-text');
+          if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px)`;
+          setTimeout(() => updateStatusPill(calculateReadingMetrics()), 1800);
+        }
+      }
+    });
+
+    overlay.appendChild(msg);
+    overlay.appendChild(cancelBtn);
+    overlay.appendChild(targetBtn);
+    (document.body || document.documentElement).appendChild(overlay);
+    placeTarget();
   }
 
   function updateStatusPill(metrics) {
@@ -286,12 +491,11 @@
     if (!pill || !text) return;
     if (!state.isTracking) {
       pill.classList.add('gaze-context-hidden');
-      const gazeDot = document.getElementById('g2c-gaze-dot');
-      if (gazeDot) gazeDot.classList.add('gaze-context-hidden');
+      hideTrackingOverlays();
       return;
     }
     pill.classList.remove('gaze-context-hidden');
-    const isWebcam = state.gazeSource === 'webcam';
+    const isWebcam = state.eyeTrackerActive && state.gazeSource === 'webcam';
     if (dot) {
       dot.style.background = isWebcam ? '#10b981' : '#f59e0b';
     }
@@ -300,15 +504,19 @@
       camBtn.style.background = camOn ? 'rgba(16,185,129,0.28)' : 'rgba(30,41,59,0.9)';
       camBtn.style.borderColor = camOn ? '#10b981' : 'rgba(148,163,184,0.45)';
     }
-    const modeLabel = isWebcam ? 'Eyes' : 'Gaze';
+    const trimWord = (w) => (w ? (w.length > 16 ? w.slice(0, 15) + '…' : w) : '—');
     const wpm = Math.round(metrics?.wpm || 0);
     const diff = Math.round(state.difficultyScore || 0);
-    text.textContent = `${modeLabel} · ${wpm} WPM · ${diff}%`;
+    if (isWebcam) {
+      text.textContent = `Eyes: ${trimWord(state.eyeWord)} · Cursor: ${trimWord(state.cursorWord)} · ${wpm} WPM · ${diff}%`;
+    } else {
+      text.textContent = `Cursor: ${trimWord(state.cursorWord)} · ${wpm} WPM · ${diff}%`;
+    }
     pill.title = isWebcam
-      ? 'Webcam iris tracking active'
+      ? 'Tracking eyeball gaze (green) and cursor (indigo) simultaneously. Click Cal to calibrate.'
       : state.lastTrackerError
-        ? `Using pointer fallback: ${state.lastTrackerError}`
-        : 'Using pointer gaze fallback — click Cam to enable webcam iris tracking';
+        ? `Cursor active; eyeball camera unavailable: ${state.lastTrackerError}`
+        : 'Cursor active — click Cam to enable eyeball tracking';
   }
 
   // Create reading mode styles
@@ -504,9 +712,15 @@
 
   function onPointerMove(e) {
     if (!state.isTracking) return;
-    state.lastPointerPoint = { x: e.clientX, y: e.clientY, timestamp: Date.now() };
-    if (state.gazeSource === 'pointer') {
-      processGazeData(state.lastPointerPoint, state.lastPointerPoint.timestamp);
+    const raw = { x: e.clientX, y: e.clientY, timestamp: Date.now() };
+    state.lastPointerPoint = raw;
+    // Always track cursor dot & cursor word independently alongside eyeball tracking
+    const smoothedCursor = applyKalmanFilter(raw, 'cursorKalman');
+    updateDotElement('g2c-cursor-dot', smoothedCursor.x, smoothedCursor.y, true);
+    mapPointToText(smoothedCursor, 'cursor');
+    // Only feed cursor into primary reading/difficulty data when webcam isn't active
+    if (!state.eyeTrackerActive) {
+      processGazeData(raw, raw.timestamp, 'cursor');
     }
   }
 
@@ -519,14 +733,16 @@
   async function startGazeCollection() {
     const tracker = window.EyeTracker;
     if (!tracker) {
+      state.eyeTrackerActive = false;
       state.gazeSource = 'pointer';
       return;
     }
 
     try {
       tracker.onGaze((data, timestamp) => {
-        if (data && state.isTracking && state.gazeSource === 'webcam') {
-          processGazeData(data, timestamp || Date.now());
+        if (data && state.isTracking) {
+          state.lastEyePoint = { x: data.x, y: data.y, timestamp: timestamp || Date.now() };
+          processGazeData(data, timestamp || Date.now(), 'eye');
         }
       });
       tracker.setPreviewVisible(!state.settings || state.settings.showCamera !== false);
@@ -540,72 +756,72 @@
         tracker.pause();
       }
     } catch (err) {
-      // Camera denied or unavailable on this site -> stay on Pointer Gaze seamlessly and expose reason
+      // Camera denied or unavailable on this site -> stay on Cursor tracking seamlessly and expose reason
       state.eyeTrackerActive = false;
       state.gazeSource = 'pointer';
       state.lastTrackerError = (err && err.message) || 'Camera unavailable on this site';
-      console.warn('Gaze-to-Context webcam tracker unavailable, using pointer fallback:', state.lastTrackerError);
+      updateDotElement('g2c-gaze-dot', -100, -100, false);
+      updateWordBox('g2c-eye-word-box', null);
+      console.warn('Gaze-to-Context webcam tracker unavailable, cursor tracking remains active:', state.lastTrackerError);
       updateStatusPill(calculateReadingMetrics());
     }
   }
 
-  // Process gaze data
-  function processGazeData(data, timestamp) {
+  // Process gaze data (source: 'eye' | 'cursor')
+  function processGazeData(data, timestamp, source = 'eye') {
     const gazePoint = {
       x: data.x,
       y: data.y,
       timestamp: timestamp,
     };
 
-    // Apply Kalman filter for smoothing
-    const smoothed = applyKalmanFilter(gazePoint);
-    updateGazeDot(smoothed.x, smoothed.y);
-    
-    // Store gaze data
-    state.gazeData.push(smoothed);
-    
-    // Keep last 100 data points
+    const filterKey = source === 'eye' ? 'eyeKalman' : 'cursorKalman';
+    const smoothed = applyKalmanFilter(gazePoint, filterKey);
+    if (source === 'eye') {
+      updateDotElement('g2c-gaze-dot', smoothed.x, smoothed.y, true);
+    }
+
+    // Store gaze data for reading & difficulty scoring (prioritizes eyeball tracking)
+    state.gazeData.push({ ...smoothed, source });
     if (state.gazeData.length > 100) {
       state.gazeData.shift();
     }
 
     // Detect fixations
     detectFixation(smoothed);
-    
-    // Map gaze to text
-    mapGazeToText(smoothed);
+
+    // Map eye gaze to exact word & sentence on any website
+    if (source === 'eye') {
+      mapPointToText(smoothed, 'eye');
+    }
   }
 
-  // Kalman filter implementation
-  function applyKalmanFilter(gazePoint) {
-    if (!state.kalman) {
-      state.kalman = {
+  // Independent Kalman filter helper per stream ('eyeKalman' or 'cursorKalman')
+  function applyKalmanFilter(gazePoint, key = 'eyeKalman') {
+    if (!state[key]) {
+      state[key] = {
         x: gazePoint.x,
         y: gazePoint.y,
         vx: 0,
         vy: 0,
-        P: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
-        Q: 0.01, // Process noise
-        R: 0.5,  // Measurement noise
       };
       return gazePoint;
     }
 
-    const k = state.kalman;
-    const dt = 1/60; // Assuming 60fps
+    const k = state[key];
+    const dt = 1 / 60;
+    const gain = key === 'eyeKalman' ? 0.35 : 0.72;
 
-    // Predict
     const predictedX = k.x + k.vx * dt;
     const predictedY = k.y + k.vy * dt;
 
-    // Update
     const innovationX = gazePoint.x - predictedX;
     const innovationY = gazePoint.y - predictedY;
 
-    k.x = predictedX + innovationX * 0.5;
-    k.y = predictedY + innovationY * 0.5;
-    k.vx = k.vx + (innovationX * 0.1) / dt;
-    k.vy = k.vy + (innovationY * 0.1) / dt;
+    k.x = predictedX + innovationX * gain;
+    k.y = predictedY + innovationY * gain;
+    k.vx = (k.vx + (innovationX * 0.08) / dt) * 0.85;
+    k.vy = (k.vy + (innovationY * 0.08) / dt) * 0.85;
 
     return { x: k.x, y: k.y, timestamp: gazePoint.timestamp };
   }
@@ -646,23 +862,56 @@
     }
   }
 
-  // Map gaze coordinates to exact word and sentence on any website
-  function mapGazeToText(gazePoint) {
-    const element = document.elementFromPoint(gazePoint.x, gazePoint.y);
-    if (!element || isReadingModeUI(element)) return;
-
-    const info = getWordAndSentenceAtPoint(gazePoint.x, gazePoint.y, element);
-    if (info.word && info.word !== state.currentWord) {
-      state.currentWord = info.word;
-      state.wordsRead++;
+  // Map eyeball or cursor coordinates to exact word, sentence, and highlight rect
+  function mapPointToText(point, source = 'eye') {
+    const element = document.elementFromPoint(point.x, point.y);
+    if (!element || isReadingModeUI(element)) {
+      if (source === 'eye') updateWordBox('g2c-eye-word-box', null);
+      else updateWordBox('g2c-cursor-word-box', null);
+      return;
     }
-    if (info.sentence) {
-      state.currentSentence = info.sentence;
-      state.currentElement = info.element || element;
+
+    const info = getWordAndSentenceAtPoint(point.x, point.y, element);
+    let changed = false;
+
+    if (source === 'eye') {
+      updateWordBox('g2c-eye-word-box', info.wordRect || null);
+      if (info.word && info.word !== state.eyeWord) {
+        state.eyeWord = info.word;
+        state.currentWord = info.word;
+        state.wordsRead++;
+        changed = true;
+      }
+      if (info.sentence) {
+        state.eyeSentence = info.sentence;
+        state.currentSentence = info.sentence;
+        state.currentElement = info.element || element;
+      }
+    } else {
+      updateWordBox('g2c-cursor-word-box', info.wordRect || null);
+      if (info.word && info.word !== state.cursorWord) {
+        state.cursorWord = info.word;
+        if (!state.eyeTrackerActive) {
+          state.currentWord = info.word;
+          state.wordsRead++;
+        }
+        changed = true;
+      }
+      if (info.sentence) {
+        state.cursorSentence = info.sentence;
+        if (!state.eyeTrackerActive) {
+          state.currentSentence = info.sentence;
+          state.currentElement = info.element || element;
+        }
+      }
+    }
+
+    if (changed) {
+      updateStatusPill(calculateReadingMetrics());
     }
   }
 
-  // Extract the exact word & surrounding sentence under (x, y) on any webpage
+  // Extract the exact word, bounding rect & surrounding sentence under (x, y)
   function getWordAndSentenceAtPoint(x, y, fallbackEl) {
     let textNode = null;
     let offset = 0;
@@ -682,7 +931,7 @@
     }
 
     if (!textNode || !textNode.textContent) {
-      return { word: null, sentence: '', element: fallbackEl };
+      return { word: null, wordRect: null, sentence: '', element: fallbackEl };
     }
 
     const full = textNode.textContent;
@@ -691,6 +940,17 @@
     while (start > 0 && /[\w'-]/.test(full[start - 1])) start--;
     while (end < full.length && /[\w'-]/.test(full[end])) end++;
     const word = full.slice(start, end).trim() || null;
+
+    let wordRect = null;
+    if (word && end > start) {
+      try {
+        const wRange = document.createRange();
+        wRange.setStart(textNode, start);
+        wRange.setEnd(textNode, end);
+        const r = wRange.getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0) wordRect = r;
+      } catch { /* ignore invalid range */ }
+    }
 
     const parent = textNode.parentElement && !isReadingModeUI(textNode.parentElement)
       ? (textNode.parentElement.closest('p, li, blockquote, td, h1, h2, h3, h4, article, section') || textNode.parentElement)
@@ -713,7 +973,7 @@
       }
     }
 
-    return { word, sentence: sentence.slice(0, 400), element: parent };
+    return { word, wordRect, sentence: sentence.slice(0, 400), element: parent };
   }
 
   // Record a word the user is struggling with (used by AR practice mode)
@@ -1154,7 +1414,7 @@
   // Is this element part of our own overlay UI (never restyle it)?
   function isReadingModeUI(el) {
     return !!(el && el.closest &&
-      el.closest('#gaze-context-overlay, [id^="gaze-context"], [class*="gaze-context"]'));
+      el.closest('#gaze-context-overlay, [id^="gaze-context"], [id^="g2c-"], [class*="gaze-context"]'));
   }
   
   // Apply adaptive reading styles (font, spacing, colors) to the page
@@ -1371,8 +1631,9 @@
       try { window.webgazer.pause(); } catch { /* ignore */ }
     }
 
-    const gazeDot = document.getElementById('g2c-gaze-dot');
-    if (gazeDot) gazeDot.classList.add('gaze-context-hidden');
+    hideTrackingOverlays();
+    const calOverlay = document.getElementById('g2c-calibration-overlay');
+    if (calOverlay) calOverlay.remove();
     updateStatusPill({ wpm: 0 });
     if (!options.skipSave) {
       saveSessionData();
