@@ -32,7 +32,7 @@ const DEFAULT_USER_STATE = {
     autoAssist: true,
     highlight: true,
     highlightText: true,
-    showCamera: false,
+    showCamera: true,
     difficultyThreshold: 75,
     arModeEnabled: false,
   },

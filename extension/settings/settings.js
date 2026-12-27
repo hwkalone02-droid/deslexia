@@ -36,7 +36,7 @@ function getDefaultSettings() {
     readingMode: true,
     trackingEnabled: true,
     sensitivity: 5,
-    showCamera: false,
+    showCamera: true,
     autoCalibrate: false,
     autoAssist: true,
     difficultyThreshold: 75,
@@ -71,7 +71,7 @@ function applySettingsToUI(settings) {
   // Eye Tracking
   document.getElementById('tracking-enabled').checked = settings.trackingEnabled !== false;
   setSliderValue('sensitivity', settings.sensitivity);
-  document.getElementById('show-camera').checked = settings.showCamera || false;
+  document.getElementById('show-camera').checked = settings.showCamera !== false;
   document.getElementById('auto-calibrate').checked = settings.autoCalibrate || false;
   
   // AI Assistance

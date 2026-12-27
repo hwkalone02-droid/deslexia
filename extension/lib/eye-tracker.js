@@ -8,10 +8,24 @@
 (function () {
   'use strict';
 
-  const MP_BUNDLE_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs';
-  const MP_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-  const MP_MODEL_URL =
+  const CDN_BUNDLE_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs';
+  const CDN_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+  const CDN_MODEL_URL =
     'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task';
+
+  const isExtensionContext =
+    typeof chrome !== 'undefined' &&
+    Boolean(chrome.runtime && chrome.runtime.id && typeof chrome.runtime.getURL === 'function');
+
+  const LOCAL_BUNDLE_URL = isExtensionContext
+    ? chrome.runtime.getURL('lib/mediapipe/vision_bundle.mjs')
+    : '/lib/mediapipe/vision_bundle.mjs';
+  const LOCAL_WASM_URL = isExtensionContext
+    ? chrome.runtime.getURL('lib/mediapipe/wasm')
+    : '/lib/mediapipe/wasm';
+  const LOCAL_MODEL_URL = isExtensionContext
+    ? chrome.runtime.getURL('lib/mediapipe/face_landmarker.task')
+    : '/lib/mediapipe/face_landmarker.task';
 
   const STORAGE_KEY = 'g2c:eye-calibration-v1';
 
@@ -122,7 +136,7 @@
       box.id = 'g2c-cam-preview';
       box.style.cssText = `
         position: fixed;
-        bottom: 16px;
+        bottom: 58px;
         left: 16px;
         width: 220px;
         border-radius: 12px;
@@ -151,6 +165,14 @@
       canvas.style.cssText =
         'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform:scaleX(-1);';
 
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.title = 'Hide camera preview';
+      closeBtn.textContent = '×';
+      closeBtn.style.cssText =
+        'position:absolute;top:6px;right:6px;width:22px;height:22px;border:none;border-radius:999px;background:rgba(15,23,42,0.78);color:#f8fafc;font-size:15px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;';
+      closeBtn.addEventListener('click', () => this.setPreviewVisible(false));
+
       const bar = document.createElement('div');
       bar.style.cssText =
         'padding:6px 10px;font-size:11px;font-weight:600;color:#e2e8f0;background:rgba(15,23,42,0.95);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
@@ -158,9 +180,10 @@
 
       stage.appendChild(video);
       stage.appendChild(canvas);
+      stage.appendChild(closeBtn);
       box.appendChild(stage);
       box.appendChild(bar);
-      document.body.appendChild(box);
+      (document.body || document.documentElement).appendChild(box);
 
       this.container = box;
       this.video = video;
@@ -208,13 +231,23 @@
         await this.video.play();
 
         this._emitStatus('model', 'Loading MediaPipe iris model…');
-        const visionMod = await import(/* @vite-ignore */ MP_BUNDLE_URL);
-        const fileset = await visionMod.FilesetResolver.forVisionTasks(MP_WASM_URL);
+        let visionMod;
+        let wasmUrl = LOCAL_WASM_URL;
+        let modelUrl = LOCAL_MODEL_URL;
+        try {
+          visionMod = await import(/* @vite-ignore */ LOCAL_BUNDLE_URL);
+        } catch (localErr) {
+          if (isExtensionContext) throw localErr;
+          visionMod = await import(/* @vite-ignore */ CDN_BUNDLE_URL);
+          wasmUrl = CDN_WASM_URL;
+          modelUrl = CDN_MODEL_URL;
+        }
+        const fileset = await visionMod.FilesetResolver.forVisionTasks(wasmUrl);
 
         try {
           this.faceLandmarker = await visionMod.FaceLandmarker.createFromOptions(fileset, {
             baseOptions: {
-              modelAssetPath: MP_MODEL_URL,
+              modelAssetPath: modelUrl,
               delegate: 'GPU',
             },
             runningMode: 'VIDEO',
@@ -226,7 +259,7 @@
           // Fallback to CPU delegate if WebGL GPU delegate is unavailable
           this.faceLandmarker = await visionMod.FaceLandmarker.createFromOptions(fileset, {
             baseOptions: {
-              modelAssetPath: MP_MODEL_URL,
+              modelAssetPath: modelUrl,
               delegate: 'CPU',
             },
             runningMode: 'VIDEO',
@@ -487,6 +520,11 @@
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch { /* ignore */ }
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.remove([STORAGE_KEY]);
+        }
+      } catch { /* ignore */ }
     }
 
     fitCalibration() {
@@ -508,17 +546,21 @@
       });
       const avgErrorPx = Math.round(mean(errors));
 
+      const payload = {
+        weightsX: wx,
+        weightsY: wy,
+        avgErrorPx,
+        sampleCount: this.samples.length,
+        savedAt: new Date().toISOString(),
+      };
+
       try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            weightsX: wx,
-            weightsY: wy,
-            avgErrorPx,
-            sampleCount: this.samples.length,
-            savedAt: new Date().toISOString(),
-          })
-        );
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch { /* ignore */ }
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ [STORAGE_KEY]: payload });
+        }
       } catch { /* ignore */ }
 
       this._emitStatus('tracking', `Calibrated (±${avgErrorPx}px error)`);
@@ -526,17 +568,31 @@
     }
 
     loadSavedCalibration() {
+      let loaded = false;
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return false;
-        const data = JSON.parse(raw);
-        if (Array.isArray(data.weightsX) && Array.isArray(data.weightsY)) {
-          this.weightsX = data.weightsX;
-          this.weightsY = data.weightsY;
-          return true;
+        if (raw) {
+          const data = JSON.parse(raw);
+          if (Array.isArray(data.weightsX) && Array.isArray(data.weightsY)) {
+            this.weightsX = data.weightsX;
+            this.weightsY = data.weightsY;
+            loaded = true;
+          }
         }
       } catch { /* ignore */ }
-      return false;
+      // Hydrate cross-site calibration from chrome.storage.local when available
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get([STORAGE_KEY], (res) => {
+            const data = res && res[STORAGE_KEY];
+            if (data && Array.isArray(data.weightsX) && Array.isArray(data.weightsY)) {
+              this.weightsX = data.weightsX;
+              this.weightsY = data.weightsY;
+            }
+          });
+        }
+      } catch { /* ignore */ }
+      return loaded;
     }
 
     isCalibrated() {

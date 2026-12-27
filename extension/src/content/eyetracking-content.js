@@ -39,6 +39,7 @@
     eyeTrackerActive: false,
     lastPointerPoint: null,
     pointerListenerAttached: false,
+    lastTrackerError: '',
     lastAutoAssistTime: 0,
     settings: {},
   };
@@ -75,7 +76,7 @@
         state.settings = changes.settings.newValue || {};
         applyReadingSettings(state.settings);
         if (window.EyeTracker && state.eyeTrackerActive) {
-          window.EyeTracker.setPreviewVisible(Boolean(state.settings.showCamera));
+          window.EyeTracker.setPreviewVisible(state.settings.showCamera !== false);
         }
       }
       if (changes.userState) {
@@ -178,11 +179,34 @@
     `;
 
     const dot = document.createElement('span');
+    dot.id = 'gaze-context-pill-dot';
     dot.style.cssText = 'width:8px;height:8px;border-radius:50%;background:#10b981;flex-shrink:0;';
 
     const label = document.createElement('span');
     label.id = 'gaze-context-pill-text';
     label.textContent = 'Tracking active';
+
+    const camBtn = document.createElement('button');
+    camBtn.id = 'gaze-context-cam-btn';
+    camBtn.type = 'button';
+    camBtn.title = 'Toggle webcam eye-tracker preview';
+    camBtn.textContent = 'Cam';
+    camBtn.style.cssText = 'border:1px solid rgba(148,163,184,0.45);border-radius:999px;background:rgba(30,41,59,0.9);color:#e2e8f0;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
+    camBtn.addEventListener('click', async () => {
+      const nextShow = state.settings.showCamera === false;
+      state.settings = { ...state.settings, showCamera: nextShow };
+      try {
+        chrome.storage.local.set({ settings: state.settings });
+      } catch { /* ignore */ }
+      if (window.EyeTracker) {
+        if (!state.eyeTrackerActive && nextShow) {
+          await startGazeCollection();
+        } else {
+          window.EyeTracker.setPreviewVisible(nextShow);
+        }
+      }
+      updateStatusPill(calculateReadingMetrics());
+    });
 
     const helpBtn = document.createElement('button');
     helpBtn.type = 'button';
@@ -205,24 +229,86 @@
 
     pill.appendChild(dot);
     pill.appendChild(label);
+    pill.appendChild(camBtn);
     pill.appendChild(helpBtn);
     pill.appendChild(stopBtn);
     (document.body || document.documentElement).appendChild(pill);
+
+    createGazeDot();
+  }
+
+  function createGazeDot() {
+    if (document.getElementById('g2c-gaze-dot')) return;
+    const gazeDot = document.createElement('div');
+    gazeDot.id = 'g2c-gaze-dot';
+    gazeDot.className = 'gaze-context-hidden';
+    gazeDot.style.cssText = `
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 14px;
+      height: 14px;
+      margin: -7px 0 0 -7px;
+      border-radius: 50%;
+      border: 2px solid #10b981;
+      background: rgba(16, 185, 129, 0.22);
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.55);
+      pointer-events: none;
+      z-index: 2147483644;
+      transform: translate3d(-100px, -100px, 0);
+      transition: transform 0.04s linear;
+    `;
+    (document.body || document.documentElement).appendChild(gazeDot);
+  }
+
+  function updateGazeDot(x, y) {
+    const gazeDot = document.getElementById('g2c-gaze-dot');
+    if (!gazeDot) return;
+    if (!state.isTracking) {
+      gazeDot.classList.add('gaze-context-hidden');
+      return;
+    }
+    gazeDot.classList.remove('gaze-context-hidden');
+    const isWebcam = state.gazeSource === 'webcam';
+    gazeDot.style.borderColor = isWebcam ? '#10b981' : '#6366f1';
+    gazeDot.style.background = isWebcam ? 'rgba(16, 185, 129, 0.22)' : 'rgba(99, 102, 241, 0.20)';
+    gazeDot.style.boxShadow = isWebcam
+      ? '0 0 10px rgba(16, 185, 129, 0.55)'
+      : '0 0 8px rgba(99, 102, 241, 0.45)';
+    gazeDot.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
   }
 
   function updateStatusPill(metrics) {
     const pill = document.getElementById('gaze-context-status-pill');
     const text = document.getElementById('gaze-context-pill-text');
+    const dot = document.getElementById('gaze-context-pill-dot');
+    const camBtn = document.getElementById('gaze-context-cam-btn');
     if (!pill || !text) return;
     if (!state.isTracking) {
       pill.classList.add('gaze-context-hidden');
+      const gazeDot = document.getElementById('g2c-gaze-dot');
+      if (gazeDot) gazeDot.classList.add('gaze-context-hidden');
       return;
     }
     pill.classList.remove('gaze-context-hidden');
-    const modeLabel = state.gazeSource === 'webcam' ? 'Eyes' : 'Gaze';
+    const isWebcam = state.gazeSource === 'webcam';
+    if (dot) {
+      dot.style.background = isWebcam ? '#10b981' : '#f59e0b';
+    }
+    if (camBtn) {
+      const camOn = state.eyeTrackerActive && state.settings.showCamera !== false;
+      camBtn.style.background = camOn ? 'rgba(16,185,129,0.28)' : 'rgba(30,41,59,0.9)';
+      camBtn.style.borderColor = camOn ? '#10b981' : 'rgba(148,163,184,0.45)';
+    }
+    const modeLabel = isWebcam ? 'Eyes' : 'Gaze';
     const wpm = Math.round(metrics?.wpm || 0);
     const diff = Math.round(state.difficultyScore || 0);
     text.textContent = `${modeLabel} · ${wpm} WPM · ${diff}%`;
+    pill.title = isWebcam
+      ? 'Webcam iris tracking active'
+      : state.lastTrackerError
+        ? `Using pointer fallback: ${state.lastTrackerError}`
+        : 'Using pointer gaze fallback — click Cam to enable webcam iris tracking';
   }
 
   // Create reading mode styles
@@ -367,7 +453,7 @@
           state.settings = { ...(result.settings || {}), ...(message.settings || {}) };
           applyReadingSettings(state.settings);
           if (window.EyeTracker && state.eyeTrackerActive) {
-            window.EyeTracker.setPreviewVisible(Boolean(state.settings.showCamera));
+            window.EyeTracker.setPreviewVisible(state.settings.showCamera !== false);
           }
         });
         sendResponse({ success: true });
@@ -410,7 +496,7 @@
         state.settings = saved;
         applyReadingSettings(saved);
         if (window.EyeTracker && state.eyeTrackerActive) {
-          window.EyeTracker.setPreviewVisible(Boolean(saved.showCamera));
+          window.EyeTracker.setPreviewVisible(saved.showCamera !== false);
         }
       }
     });
@@ -443,19 +529,22 @@
           processGazeData(data, timestamp || Date.now());
         }
       });
-      tracker.setPreviewVisible(Boolean(state.settings && state.settings.showCamera));
+      tracker.setPreviewVisible(!state.settings || state.settings.showCamera !== false);
       await tracker.begin();
       if (state.isTracking) {
         state.eyeTrackerActive = true;
         state.gazeSource = 'webcam';
+        state.lastTrackerError = '';
         updateStatusPill(calculateReadingMetrics());
       } else {
         tracker.pause();
       }
-    } catch {
-      // Camera denied or site/MV3 CSP blocked MediaPipe module -> stay on Pointer Gaze seamlessly
+    } catch (err) {
+      // Camera denied or unavailable on this site -> stay on Pointer Gaze seamlessly and expose reason
       state.eyeTrackerActive = false;
       state.gazeSource = 'pointer';
+      state.lastTrackerError = (err && err.message) || 'Camera unavailable on this site';
+      console.warn('Gaze-to-Context webcam tracker unavailable, using pointer fallback:', state.lastTrackerError);
       updateStatusPill(calculateReadingMetrics());
     }
   }
@@ -470,6 +559,7 @@
 
     // Apply Kalman filter for smoothing
     const smoothed = applyKalmanFilter(gazePoint);
+    updateGazeDot(smoothed.x, smoothed.y);
     
     // Store gaze data
     state.gazeData.push(smoothed);
@@ -1281,6 +1371,8 @@
       try { window.webgazer.pause(); } catch { /* ignore */ }
     }
 
+    const gazeDot = document.getElementById('g2c-gaze-dot');
+    if (gazeDot) gazeDot.classList.add('gaze-context-hidden');
     updateStatusPill({ wpm: 0 });
     if (!options.skipSave) {
       saveSessionData();
