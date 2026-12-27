@@ -218,7 +218,7 @@
     const calBtn = document.createElement('button');
     calBtn.id = 'gaze-context-cal-btn';
     calBtn.type = 'button';
-    calBtn.title = 'Quick 5-point eyeball calibration on this page';
+    calBtn.title = 'Quick 9-point eyeball calibration on this page';
     calBtn.textContent = 'Cal';
     calBtn.style.cssText = 'border:1px solid rgba(16,185,129,0.55);border-radius:999px;background:rgba(16,185,129,0.18);color:#d1fae5;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
     calBtn.addEventListener('click', () => openOnPageCalibration());
@@ -370,7 +370,7 @@
     });
   }
 
-  // On-page 5-point eyeball calibration so webcam gaze locks onto exact words
+  // On-page 9-point eyeball calibration so webcam gaze locks onto exact words
   async function openOnPageCalibration() {
     if (document.getElementById('g2c-calibration-overlay')) return;
     if (!window.EyeTracker) {
@@ -387,11 +387,15 @@
     }
 
     const targets = [
-      { x: 0.5, y: 0.5, label: 'Center' },
-      { x: 0.14, y: 0.16, label: 'Top-Left' },
-      { x: 0.86, y: 0.16, label: 'Top-Right' },
-      { x: 0.14, y: 0.84, label: 'Bottom-Left' },
-      { x: 0.86, y: 0.84, label: 'Bottom-Right' },
+      { x: 0.12, y: 0.14, label: 'Top-Left' },
+      { x: 0.50, y: 0.14, label: 'Top-Center' },
+      { x: 0.88, y: 0.14, label: 'Top-Right' },
+      { x: 0.12, y: 0.50, label: 'Mid-Left' },
+      { x: 0.50, y: 0.50, label: 'Center' },
+      { x: 0.88, y: 0.50, label: 'Mid-Right' },
+      { x: 0.12, y: 0.86, label: 'Bottom-Left' },
+      { x: 0.50, y: 0.86, label: 'Bottom-Center' },
+      { x: 0.88, y: 0.86, label: 'Bottom-Right' },
     ];
     let step = 0;
 
@@ -449,18 +453,27 @@
       msg.textContent = `Look at the green dot and click it (${step + 1}/${targets.length} · ${t.label})`;
     };
 
-    targetBtn.addEventListener('click', () => {
+    let busy = false;
+    targetBtn.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
       const t = targets[step];
       const sx = t.x * window.innerWidth;
       const sy = t.y * window.innerHeight;
       const ok = window.EyeTracker.recordCalibrationPoint(sx, sy);
       if (!ok) {
+        busy = false;
         msg.textContent = 'Face not detected yet — center your face in the camera box, then click the dot';
         return;
       }
-      // Take two extra slightly jittered samples for a steadier Ridge fit
-      window.EyeTracker.recordCalibrationPoint(sx, sy);
+      msg.textContent = `Hold your gaze steady… (${step + 1}/${targets.length})`;
+      // Collect 2 more real webcam frames spaced 70ms apart for a steadier standardized Ridge fit
+      for (let i = 0; i < 2; i++) {
+        await new Promise((r) => setTimeout(r, 70));
+        window.EyeTracker.recordCalibrationPoint(sx, sy);
+      }
       step += 1;
+      busy = false;
       if (step < targets.length) {
         placeTarget();
       } else {
@@ -471,7 +484,7 @@
           state.lastTrackerError = '';
           const text = document.getElementById('gaze-context-pill-text');
           if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px)`;
-          setTimeout(() => updateStatusPill(calculateReadingMetrics()), 1800);
+          setTimeout(() => updateStatusPill(calculateReadingMetrics()), 2200);
         }
       }
     });

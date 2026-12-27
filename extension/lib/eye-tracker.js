@@ -27,7 +27,7 @@
     ? chrome.runtime.getURL('lib/mediapipe/face_landmarker.task')
     : '/lib/mediapipe/face_landmarker.task';
 
-  const STORAGE_KEY = 'g2c:eye-calibration-v1';
+  const STORAGE_KEY = 'g2c:eye-calibration-v2';
 
   // ---- Small linear algebra helpers for Ridge Regression ----
   function solveLinearSystem(A, b) {
@@ -53,25 +53,58 @@
     return M.map((row) => row[n]);
   }
 
-  function fitRidge(samples, targetKey, lambda = 0.08) {
+  // Z-score standardize non-intercept features before Ridge solve so small-amplitude
+  // eyeball movements never get crushed toward zero by the regularization penalty.
+  function fitRidge(samples, targetKey, lambda = 0.15) {
     if (!samples.length) return null;
     const p = samples[0].features.length;
+    const n = samples.length;
+    const means = new Array(p).fill(0);
+    const stds = new Array(p).fill(1);
+
+    for (let j = 1; j < p; j++) {
+      let sum = 0;
+      for (const s of samples) sum += s.features[j];
+      means[j] = sum / n;
+      let varSum = 0;
+      for (const s of samples) {
+        const d = s.features[j] - means[j];
+        varSum += d * d;
+      }
+      const sd = Math.sqrt(varSum / n);
+      stds[j] = sd > 1e-6 ? sd : 1;
+    }
+
     const XtX = Array.from({ length: p }, () => new Array(p).fill(0));
     const Xty = new Array(p).fill(0);
 
     for (const s of samples) {
-      const x = s.features;
+      const z = new Array(p);
+      z[0] = 1;
+      for (let j = 1; j < p; j++) z[j] = (s.features[j] - means[j]) / stds[j];
       const y = s[targetKey];
       for (let i = 0; i < p; i++) {
-        Xty[i] += x[i] * y;
+        Xty[i] += z[i] * y;
         for (let j = 0; j < p; j++) {
-          XtX[i][j] += x[i] * x[j];
+          XtX[i][j] += z[i] * z[j];
         }
       }
     }
-    // Regularize non-intercept terms
-    for (let i = 1; i < p; i++) XtX[i][i] += lambda;
-    return solveLinearSystem(XtX, Xty);
+    // Regularize standardized non-intercept terms proportionally to sample count
+    const effLambda = lambda * Math.max(1, n / 9);
+    for (let i = 1; i < p; i++) XtX[i][i] += effLambda;
+    const zWeights = solveLinearSystem(XtX, Xty);
+
+    // Fold standardization back into raw feature space weights
+    const rawWeights = new Array(p).fill(0);
+    let intercept = zWeights[0];
+    for (let j = 1; j < p; j++) {
+      const w = zWeights[j] / stds[j];
+      rawWeights[j] = w;
+      intercept -= w * means[j];
+    }
+    rawWeights[0] = intercept;
+    return rawWeights;
   }
 
   function predictRidge(weights, features) {
@@ -252,7 +285,7 @@
             },
             runningMode: 'VIDEO',
             numFaces: 1,
-            outputFaceBlendshapes: false,
+            outputFaceBlendshapes: true,
             outputFacialTransformationMatrixes: false,
           });
         } catch {
@@ -264,7 +297,7 @@
             },
             runningMode: 'VIDEO',
             numFaces: 1,
-            outputFaceBlendshapes: false,
+            outputFaceBlendshapes: true,
             outputFacialTransformationMatrixes: false,
           });
         }
@@ -339,7 +372,7 @@
       this.faceDetected = false;
     }
 
-    _extractFeatures(landmarks) {
+    _extractFeatures(landmarks, blendshapes = null) {
       // Eye landmark indices in MediaPipe 478-point FaceMesh:
       // Left eye: outer 33, inner 133, top 159, bottom 145, iris center 468
       // Right eye: inner 362, outer 263, top 386, bottom 374, iris center 473
@@ -363,31 +396,60 @@
 
       const nose = landmarks[1];
 
-      // Mirror x so moving head/eyes to user's right produces larger x
-      const lWidth = Math.max(0.001, Math.abs(lIn.x - lOut.x));
-      const lHeight = Math.max(0.001, Math.abs(lBot.y - lTop.y));
-      const lx = 1 - (lIris.x - Math.min(lOut.x, lIn.x)) / lWidth;
-      const ly = (lIris.y - Math.min(lTop.y, lBot.y)) / lHeight;
+      // Rigid skull-referenced iris displacement relative to eye-corner midpoint,
+      // normalized by eye width so eyelid movement does not hide vertical eyeball motion.
+      const lMidX = (lOut.x + lIn.x) / 2;
+      const lMidY = (lOut.y + lIn.y) / 2;
+      const lWidth = Math.max(0.001, Math.hypot(lIn.x - lOut.x, lIn.y - lOut.y));
+      // Negative image delta = user looking to their RIGHT (positive screen X)
+      const lx = -(lIris.x - lMidX) / lWidth;
+      const ly = (lIris.y - lMidY) / lWidth;
 
-      const rWidth = Math.max(0.001, Math.abs(rOut.x - rIn.x));
-      const rHeight = Math.max(0.001, Math.abs(rBot.y - rTop.y));
-      const rx = 1 - (rIris.x - Math.min(rIn.x, rOut.x)) / rWidth;
-      const ry = (rIris.y - Math.min(rTop.y, rBot.y)) / rHeight;
+      const rMidX = (rOut.x + rIn.x) / 2;
+      const rMidY = (rOut.y + rIn.y) / 2;
+      const rWidth = Math.max(0.001, Math.hypot(rOut.x - rIn.x, rOut.y - rIn.y));
+      const rx = -(rIris.x - rMidX) / rWidth;
+      const ry = (rIris.y - rMidY) / rWidth;
 
-      const nx = 1 - nose.x;
-      const ny = nose.y;
+      // MediaPipe ML-trained eyeball gaze blendshapes (strongly responsive to pure eye movement!)
+      let blendX = 0;
+      let blendY = 0;
+      let hasBlendshapes = false;
+      if (blendshapes && Array.isArray(blendshapes.categories)) {
+        const bMap = Object.create(null);
+        for (const c of blendshapes.categories) bMap[c.categoryName] = c.score;
+        const lookRight = ((bMap.eyeLookOutRight || 0) + (bMap.eyeLookInLeft || 0)) / 2;
+        const lookLeft = ((bMap.eyeLookOutLeft || 0) + (bMap.eyeLookInRight || 0)) / 2;
+        const lookDown = ((bMap.eyeLookDownLeft || 0) + (bMap.eyeLookDownRight || 0)) / 2;
+        const lookUp = ((bMap.eyeLookUpLeft || 0) + (bMap.eyeLookUpRight || 0)) / 2;
+        blendX = lookRight - lookLeft; // positive = looking right
+        blendY = lookDown - lookUp;    // positive = looking down
+        hasBlendshapes = true;
+      }
 
+      const avgIrisX = (lx + rx) / 2;
+      const avgIrisY = (ly + ry) / 2;
+      const nx = 0.5 - nose.x; // positive when head turns/shifts right
+      const ny = nose.y - 0.5; // positive when head tilts/shifts down
+
+      // Compact 7-feature model fits cleanly with 9 calibration dots (zero overfitting)
       const features = [
         1,
-        lx, ly, rx, ry,
-        nx, ny,
-        lx * rx, ly * ry,
+        blendX,
+        blendY,
+        avgIrisX,
+        avgIrisY,
+        nx,
+        ny,
       ];
 
       return {
         features,
-        avgIrisX: (lx + rx) / 2,
-        avgIrisY: (ly + ry) / 2,
+        avgIrisX,
+        avgIrisY,
+        blendX,
+        blendY,
+        hasBlendshapes,
         noseX: nx,
         noseY: ny,
         drawPoints: { lIris, rIris, lOut, lIn, rOut, rIn, lTop, lBot, rTop, rBot },
@@ -398,7 +460,7 @@
       const vw = window.innerWidth;
       const vh = window.innerHeight;
 
-      if (this.weightsX && this.weightsY) {
+      if (this.weightsX && this.weightsY && this.weightsX.length === extracted.features.length) {
         const px = predictRidge(this.weightsX, extracted.features);
         const py = predictRidge(this.weightsY, extracted.features);
         if (Number.isFinite(px) && Number.isFinite(py)) {
@@ -410,9 +472,17 @@
         }
       }
 
-      // Sensible uncalibrated iris+head mapping so user sees live eye motion right away
-      const dx = (extracted.avgIrisX - 0.5) * 4.2 + (extracted.noseX - 0.5) * 1.4;
-      const dy = (extracted.avgIrisY - 0.48) * 3.8 + (extracted.noseY - 0.48) * 1.3;
+      // Uncalibrated eyeball mapping fused from MediaPipe blendshapes + rigid iris offset
+      // so the green eyeball dot responds strongly to eye movement immediately before calibration.
+      const eyeX = extracted.hasBlendshapes
+        ? extracted.blendX * 0.95 + extracted.avgIrisX * 2.2
+        : extracted.avgIrisX * 4.5;
+      const eyeY = extracted.hasBlendshapes
+        ? extracted.blendY * 1.15 + (extracted.avgIrisY + 0.04) * 2.6
+        : (extracted.avgIrisY + 0.04) * 5.2;
+
+      const dx = eyeX + extracted.noseX * 0.85;
+      const dy = eyeY + extracted.noseY * 0.75;
       return {
         x: Math.max(0, Math.min(vw, vw * (0.5 + dx))),
         y: Math.max(0, Math.min(vh, vh * (0.5 + dy))),
@@ -474,14 +544,17 @@
           const result = this.faceLandmarker.detectForVideo(this.video, nowMs);
           if (result && result.faceLandmarks && result.faceLandmarks.length > 0) {
             const lm = result.faceLandmarks[0];
-            const extracted = this._extractFeatures(lm);
+            const bs = result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0] : null;
+            const extracted = this._extractFeatures(lm, bs);
             this.lastFeatures = extracted.features;
             if (!this.faceDetected) {
               this.faceDetected = true;
-              this._emitStatus(
-                'tracking',
-                this.weightsX ? 'Tracking eyes (calibrated)' : 'Face locked! Calibrate for accuracy'
-              );
+            }
+            if (this.statusEl) {
+              const ex = (extracted.hasBlendshapes ? extracted.blendX : extracted.avgIrisX).toFixed(2);
+              const ey = (extracted.hasBlendshapes ? extracted.blendY : extracted.avgIrisY).toFixed(2);
+              const tag = this.weightsX ? 'Cal' : 'Raw';
+              this.statusEl.textContent = `${tag} · Eye (${ex}, ${ey})`;
             }
             const gaze = this._mapToScreen(extracted);
             this.lastRawGaze = { ...gaze, timestamp: Date.now() };
@@ -531,8 +604,8 @@
       if (this.samples.length < 5) {
         return { ok: false, error: 'Not enough eye samples collected.' };
       }
-      const wx = fitRidge(this.samples, 'x', 0.08);
-      const wy = fitRidge(this.samples, 'y', 0.08);
+      const wx = fitRidge(this.samples, 'x', 0.12);
+      const wy = fitRidge(this.samples, 'y', 0.12);
       if (!wx || !wy) return { ok: false, error: 'Could not solve calibration model.' };
 
       this.weightsX = wx;
