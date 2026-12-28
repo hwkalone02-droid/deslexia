@@ -467,10 +467,29 @@
 
     updateHud();
 
-    setTimeout(() => {
+    const advance = () => {
+      if (state.finished || state.current !== current) return;
       state.index += 1;
       showWord();
-    }, 650);
+    };
+
+    if (method === 'manual' && !isMuted() && canSpeak()) {
+      let advanced = false;
+      const done = () => {
+        if (advanced) return;
+        advanced = true;
+        clearTimeout(safetyTimer);
+        advance();
+      };
+      const safetyTimer = setTimeout(done, 3500);
+      const startedAt = Date.now();
+      speakWord(current.item.word, () => {
+        const wait = Math.max(0, 650 - (Date.now() - startedAt));
+        setTimeout(done, wait);
+      });
+    } else {
+      setTimeout(advance, 650);
+    }
   }
 
   // =====================================================
@@ -616,8 +635,56 @@
     });
   }
 
+  function isMuted() {
+    return !!(el['ar-sound-btn'] && el['ar-sound-btn'].classList.contains('muted'));
+  }
+
+  function canSpeak() {
+    return typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof window.SpeechSynthesisUtterance === 'function';
+  }
+
+  function stopSpeech() {
+    if (!canSpeak()) return;
+    try { window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  }
+
+  function speakWord(word, onDone) {
+    if (!word || !canSpeak() || isMuted()) {
+      if (onDone) onDone();
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utter = new window.SpeechSynthesisUtterance(String(word));
+      utter.lang = 'en-US';
+      utter.rate = 0.88;
+      utter.pitch = 1.0;
+      utter.volume = 1.0;
+
+      const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+      const enVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+      if (enVoice) utter.voice = enVoice;
+
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (onDone) onDone();
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
+      synth.speak(utter);
+    } catch (e) {
+      if (onDone) onDone();
+    }
+  }
+
   function togglePause() {
     state.paused = !state.paused;
+    if (state.paused) stopSpeech();
     const btn = el['ar-pause-btn'];
     btn.textContent = state.paused ? '▶️ Resume' : '⏸️ Pause';
     el['ar-paused-overlay'].classList.toggle('show', state.paused);
@@ -626,6 +693,7 @@
   function toggleSound() {
     const btn = el['ar-sound-btn'];
     const muted = btn.classList.toggle('muted');
+    if (muted) stopSpeech();
     btn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
   }
 
@@ -650,6 +718,7 @@
 
   function teardown() {
     state.active = false;
+    stopSpeech();
     stopCamera();
     try {
       if (XR && XR.isActive()) XR.end();
