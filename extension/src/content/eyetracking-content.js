@@ -44,6 +44,7 @@
     eyeKalman: null,
     cursorKalman: null,
     lastEyePoint: null,
+    lastCalErrorPx: null,
     lastPointerPoint: null,
     pointerListenerAttached: false,
     lastTrackerError: '',
@@ -229,6 +230,14 @@
     calBtn.style.cssText = 'border:1px solid rgba(16,185,129,0.55);border-radius:999px;background:rgba(16,185,129,0.18);color:#d1fae5;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
     calBtn.addEventListener('click', () => openOnPageCalibration());
 
+    const accBtn = document.createElement('button');
+    accBtn.id = 'gaze-context-acc-btn';
+    accBtn.type = 'button';
+    accBtn.title = 'Test real held-out eyeball accuracy on 5 unseen dots';
+    accBtn.textContent = 'Acc';
+    accBtn.style.cssText = 'border:1px solid rgba(245,158,11,0.55);border-radius:999px;background:rgba(245,158,11,0.18);color:#fef3c7;font-size:11px;font-weight:600;padding:3px 8px;cursor:pointer;';
+    accBtn.addEventListener('click', () => openAccuracyTest());
+
     const fontBtn = document.createElement('button');
     fontBtn.id = 'gaze-context-font-btn';
     fontBtn.type = 'button';
@@ -260,6 +269,7 @@
     pill.appendChild(label);
     pill.appendChild(camBtn);
     pill.appendChild(calBtn);
+    pill.appendChild(accBtn);
     pill.appendChild(fontBtn);
     pill.appendChild(helpBtn);
     pill.appendChild(stopBtn);
@@ -579,6 +589,8 @@
     });
     const fontPanel = document.getElementById('g2c-font-panel');
     if (fontPanel) fontPanel.remove();
+    const accOverlay = document.getElementById('g2c-accuracy-overlay');
+    if (accOverlay) accOverlay.remove();
   }
 
   function isExtensionRelay() {
@@ -739,6 +751,7 @@
         cleanup();
         if (fit && fit.ok) {
           state.isCalibrated = true;
+          state.lastCalErrorPx = fit.avgErrorPx;
           state.lastTrackerError = '';
           const text = document.getElementById('gaze-context-pill-text');
           if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px)`;
@@ -747,6 +760,397 @@
           state.lastTrackerError = (fit && fit.error) || 'Calibration failed';
           updateStatusPill(calculateReadingMetrics());
         }
+      }
+    });
+
+    overlay.appendChild(msg);
+    overlay.appendChild(cancelBtn);
+    overlay.appendChild(targetBtn);
+    (document.body || document.documentElement).appendChild(overlay);
+    placeTarget();
+  }
+
+  // Held-out 5-point accuracy evaluation on unseen target dots (real eyeball samples only)
+  async function openAccuracyTest() {
+    if (document.getElementById('g2c-accuracy-overlay')) return;
+    const calOpen = document.getElementById('g2c-calibration-overlay');
+    if (calOpen) calOpen.remove();
+
+    const useRelay = isExtensionRelay();
+    if (useRelay) {
+      const st = await sendBg({ type: 'GET_EYE_STATUS' });
+      if (!st || !st.ready) {
+        await sendBg({ type: 'OPEN_EYE_TRACKER' });
+        const text = document.getElementById('gaze-context-pill-text');
+        if (text) text.textContent = 'Allow camera & run Cal first, then click Acc';
+        return;
+      }
+      await sendBg({ type: 'EYE_SET_VIEWPORT', width: window.innerWidth, height: window.innerHeight });
+    } else if (!state.eyeTrackerActive) {
+      const text = document.getElementById('gaze-context-pill-text');
+      if (text) text.textContent = 'Turn on Cam & run Cal first, then click Acc';
+      return;
+    }
+
+    // 5 unseen positions deliberately distinct from the 9 calibration dots
+    const targets = [
+      { x: 0.28, y: 0.26, label: 'Upper-Left' },
+      { x: 0.72, y: 0.26, label: 'Upper-Right' },
+      { x: 0.34, y: 0.58, label: 'Mid-Left' },
+      { x: 0.66, y: 0.42, label: 'Mid-Right' },
+      { x: 0.50, y: 0.72, label: 'Lower-Center' },
+    ];
+    const samplesPerDot = 5;
+    const collected = [];
+    let step = 0;
+    let busy = false;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'g2c-accuracy-overlay';
+    overlay.style.cssText = `
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(4px);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #f8fafc;
+    `;
+
+    const msg = document.createElement('div');
+    msg.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.96);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid rgba(245,158,11,0.65);white-space:nowrap;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'Close';
+    cancelBtn.style.cssText = 'position:fixed;top:24px;right:24px;border:none;border-radius:999px;background:#334155;color:#f8fafc;font-size:12px;font-weight:600;padding:8px 14px;cursor:pointer;';
+
+    const targetBtn = document.createElement('button');
+    targetBtn.type = 'button';
+    targetBtn.style.cssText = `
+      position: fixed;
+      width: 34px;
+      height: 34px;
+      margin: -17px 0 0 -17px;
+      border-radius: 50%;
+      border: 3px solid #ffffff;
+      background: #f59e0b;
+      box-shadow: 0 0 0 8px rgba(245,158,11,0.32), 0 0 24px rgba(245,158,11,0.9);
+      cursor: pointer;
+    `;
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') cleanup();
+    };
+    const cleanup = () => {
+      window.removeEventListener('keydown', onKeyDown);
+      overlay.remove();
+    };
+    cancelBtn.addEventListener('click', cleanup);
+    window.addEventListener('keydown', onKeyDown);
+
+    const placeTarget = () => {
+      const t = targets[step];
+      targetBtn.style.left = `${Math.round(t.x * window.innerWidth)}px`;
+      targetBtn.style.top = `${Math.round(t.y * window.innerHeight)}px`;
+      msg.textContent = `Accuracy Test: stare at the amber dot & click (${step + 1}/${targets.length} · ${t.label})`;
+    };
+
+    const showReport = () => {
+      targetBtn.remove();
+      msg.remove();
+      cancelBtn.remove();
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const allSamples = collected.flatMap((d) => d.samples);
+      const errors = allSamples.map((s) => s.errPx);
+      const xErrs = allSamples.map((s) => Math.abs(s.px - s.tx));
+      const yErrs = allSamples.map((s) => Math.abs(s.py - s.ty));
+
+      const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+      const sorted = [...errors].sort((a, b) => a - b);
+      const median = sorted.length
+        ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2)
+        : 0;
+
+      const meanPx = Math.round(avg(errors));
+      const medianPx = Math.round(median);
+      const meanX = Math.round(avg(xErrs));
+      const meanY = Math.round(avg(yErrs));
+      // Approximate visual angle assuming 96 DPI display at 60cm viewing distance
+      const approxDeg = Number(((Math.atan2(meanPx * (2.54 / 96), 60) * 180) / Math.PI).toFixed(2));
+      const hitPct = (radius) => errors.length
+        ? Math.round((errors.filter((e) => e <= radius).length / errors.length) * 100)
+        : 0;
+      const hit80 = hitPct(80);
+      const hit120 = hitPct(120);
+      const hit160 = hitPct(160);
+
+      const perDot = collected.map((d) => {
+        const predX = Math.round(avg(d.samples.map((s) => s.px)));
+        const predY = Math.round(avg(d.samples.map((s) => s.py)));
+        const dotErr = Math.round(avg(d.samples.map((s) => s.errPx)));
+        return { label: d.label, tx: Math.round(d.tx), ty: Math.round(d.ty), predX, predY, errPx: dotErr };
+      });
+
+      const report = {
+        timestamp: new Date().toISOString(),
+        viewport: { width: vw, height: vh },
+        mode: state.isCalibrated ? 'Calibrated' : 'Uncalibrated (Raw)',
+        calibrationFitPx: state.lastCalErrorPx,
+        targetCount: targets.length,
+        sampleCount: allSamples.length,
+        meanErrorPx: meanPx,
+        medianErrorPx: medianPx,
+        meanXErrorPx: meanX,
+        meanYErrorPx: meanY,
+        approxAngleDeg: approxDeg,
+        hitRate80px: hit80,
+        hitRate120px: hit120,
+        hitRate160px: hit160,
+        perDot,
+      };
+      try {
+        chrome.storage.local.set({ lastAccuracyReport: report });
+      } catch { /* ignore */ }
+
+      const card = document.createElement('div');
+      card.id = 'g2c-accuracy-report';
+      card.style.cssText = `
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: min(560px, calc(100vw - 32px));
+        max-height: calc(100vh - 48px);
+        overflow-y: auto;
+        background: #0f172a;
+        border: 1px solid rgba(245,158,11,0.55);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      `;
+
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;';
+      const title = document.createElement('div');
+      title.style.cssText = 'font-size:16px;font-weight:700;color:#fef3c7;';
+      title.textContent = 'Held-Out Eyeball Accuracy Report';
+      const xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.textContent = '×';
+      xBtn.style.cssText = 'border:none;background:none;color:#cbd5e1;font-size:22px;line-height:1;cursor:pointer;';
+      xBtn.addEventListener('click', cleanup);
+      hdr.appendChild(title);
+      hdr.appendChild(xBtn);
+      card.appendChild(hdr);
+
+      const sub = document.createElement('div');
+      sub.style.cssText = 'font-size:12px;color:#94a3b8;';
+      const calPart = state.lastCalErrorPx != null ? ` · Cal fit: ±${state.lastCalErrorPx}px` : '';
+      sub.textContent = `${report.mode}${calPart} · ${vw}×${vh}px · ${report.sampleCount} unseen samples`;
+      card.appendChild(sub);
+
+      // Summary metrics grid
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px;';
+      const metricItems = [
+        ['Mean Error', `±${meanPx}px`, '#f59e0b'],
+        ['Median Error', `±${medianPx}px`, '#fbbf24'],
+        ['Approx Angle*', `~${approxDeg}°`, '#38bdf8'],
+        ['Hit ≤ 80px', `${hit80}%`, '#10b981'],
+        ['Hit ≤ 120px', `${hit120}%`, '#34d399'],
+        ['Hit ≤ 160px', `${hit160}%`, '#6ee7b7'],
+      ];
+      metricItems.forEach(([k, v, col]) => {
+        const box = document.createElement('div');
+        box.style.cssText = 'background:#1e293b;border-radius:10px;padding:10px;text-align:center;';
+        const valEl = document.createElement('div');
+        valEl.style.cssText = `font-size:18px;font-weight:700;color:${col};`;
+        valEl.textContent = v;
+        const lblEl = document.createElement('div');
+        lblEl.style.cssText = 'font-size:11px;color:#cbd5e1;margin-top:2px;';
+        lblEl.textContent = k;
+        box.appendChild(valEl);
+        box.appendChild(lblEl);
+        grid.appendChild(box);
+      });
+      card.appendChild(grid);
+
+      // Mini SVG scatter plot showing target vs predicted points
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      const plotW = 480;
+      const plotH = 170;
+      svg.setAttribute('viewBox', `0 0 ${plotW} ${plotH}`);
+      svg.style.cssText = 'width:100%;height:auto;background:#020617;border:1px solid #334155;border-radius:10px;';
+      const sx = (px) => Math.max(6, Math.min(plotW - 6, (px / vw) * plotW));
+      const sy = (py) => Math.max(6, Math.min(plotH - 6, (py / vh) * plotH));
+      perDot.forEach((d) => {
+        const line = document.createElementNS(svgNS, 'line');
+        line.setAttribute('x1', String(sx(d.tx)));
+        line.setAttribute('y1', String(sy(d.ty)));
+        line.setAttribute('x2', String(sx(d.predX)));
+        line.setAttribute('y2', String(sy(d.predY)));
+        line.setAttribute('stroke', '#64748b');
+        line.setAttribute('stroke-width', '1.5');
+        line.setAttribute('stroke-dasharray', '3 3');
+        svg.appendChild(line);
+
+        const tDot = document.createElementNS(svgNS, 'circle');
+        tDot.setAttribute('cx', String(sx(d.tx)));
+        tDot.setAttribute('cy', String(sy(d.ty)));
+        tDot.setAttribute('r', '5');
+        tDot.setAttribute('fill', '#f59e0b');
+        tDot.setAttribute('stroke', '#fff');
+        tDot.setAttribute('stroke-width', '1.2');
+        svg.appendChild(tDot);
+
+        const pDot = document.createElementNS(svgNS, 'circle');
+        pDot.setAttribute('cx', String(sx(d.predX)));
+        pDot.setAttribute('cy', String(sy(d.predY)));
+        pDot.setAttribute('r', '4');
+        pDot.setAttribute('fill', '#10b981');
+        svg.appendChild(pDot);
+      });
+      card.appendChild(svg);
+
+      const legend = document.createElement('div');
+      legend.style.cssText = 'font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+      legend.textContent = `Amber = target dot · Emerald = predicted gaze · Mean X: ±${meanX}px, Y: ±${meanY}px`;
+      card.appendChild(legend);
+
+      // Per-dot table
+      const table = document.createElement('table');
+      table.style.cssText = 'width:100%;border-collapse:collapse;font-size:11px;color:#e2e8f0;';
+      const thead = document.createElement('tr');
+      ['Unseen Target', 'Target (px)', 'Predicted Mean', 'Error'].forEach((h) => {
+        const th = document.createElement('th');
+        th.style.cssText = 'text-align:left;padding:5px 6px;border-bottom:1px solid #334155;color:#94a3b8;font-weight:600;';
+        th.textContent = h;
+        thead.appendChild(th);
+      });
+      table.appendChild(thead);
+      perDot.forEach((d) => {
+        const tr = document.createElement('tr');
+        [d.label, `(${d.tx}, ${d.ty})`, `(${d.predX}, ${d.predY})`, `±${d.errPx}px`].forEach((val, idx) => {
+          const td = document.createElement('td');
+          td.style.cssText = `padding:5px 6px;border-bottom:1px solid #1e293b;${idx === 3 ? 'font-weight:700;color:#fbbf24;' : ''}`;
+          td.textContent = val;
+          tr.appendChild(td);
+        });
+        table.appendChild(tr);
+      });
+      card.appendChild(table);
+
+      const note = document.createElement('div');
+      note.style.cssText = 'font-size:10px;color:#64748b;';
+      note.textContent = '*Approximate angular error assumes a 96 DPI display at 60 cm viewing distance. Report saved locally in extension storage.';
+      card.appendChild(note);
+
+      // Action buttons
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.textContent = 'Copy Report';
+      copyBtn.style.cssText = 'border:1px solid #4f46e5;background:#4f46e5;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;';
+      copyBtn.addEventListener('click', () => {
+        const lines = [
+          'Gaze-to-Context — Held-Out Eyeball Accuracy Report',
+          `Date: ${report.timestamp}`,
+          `Mode: ${report.mode}${state.lastCalErrorPx != null ? ` (Calibration Fit: ±${state.lastCalErrorPx}px)` : ''}`,
+          `Viewport: ${vw}×${vh}px | Samples: ${report.sampleCount} (${targets.length} unseen dots)`,
+          `Mean Error: ±${meanPx}px | Median Error: ±${medianPx}px | Mean X: ±${meanX}px | Mean Y: ±${meanY}px`,
+          `Approx Angular Error (60cm, 96 DPI): ~${approxDeg}°`,
+          `Hit Rate: ≤80px: ${hit80}% | ≤120px: ${hit120}% | ≤160px: ${hit160}%`,
+          'Per-dot breakdown:',
+          ...perDot.map((d) => `- ${d.label}: target(${d.tx},${d.ty}) -> pred(${d.predX},${d.predY}) | error ±${d.errPx}px`),
+        ];
+        const summaryText = lines.join('\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(summaryText).then(() => {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => { copyBtn.textContent = 'Copy Report'; }, 1800);
+          }).catch(() => {
+            copyBtn.textContent = 'Copy failed';
+          });
+        } else {
+          copyBtn.textContent = 'Saved locally';
+        }
+      });
+
+      const rerunBtn = document.createElement('button');
+      rerunBtn.type = 'button';
+      rerunBtn.textContent = 'Run Again';
+      rerunBtn.style.cssText = 'border:1px solid #475569;background:#1e293b;color:#f8fafc;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;';
+      rerunBtn.addEventListener('click', () => {
+        cleanup();
+        openAccuracyTest();
+      });
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Close';
+      closeBtn.style.cssText = 'border:1px solid #334155;background:#334155;color:#f8fafc;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;';
+      closeBtn.addEventListener('click', cleanup);
+
+      actions.appendChild(copyBtn);
+      actions.appendChild(rerunBtn);
+      actions.appendChild(closeBtn);
+      card.appendChild(actions);
+
+      overlay.appendChild(card);
+    };
+
+    targetBtn.addEventListener('click', async () => {
+      if (busy) return;
+      const pt = state.lastEyePoint;
+      if (!pt || Date.now() - pt.timestamp > 2000) {
+        msg.textContent = 'No live eyeball sample yet — center your face in Eyeball Camera, then click the dot';
+        return;
+      }
+      busy = true;
+      const t = targets[step];
+      const tx = t.x * window.innerWidth;
+      const ty = t.y * window.innerHeight;
+      const dotSamples = [];
+
+      for (let i = 0; i < samplesPerDot; i++) {
+        const cur = state.lastEyePoint;
+        if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) {
+          dotSamples.push({
+            tx,
+            ty,
+            px: cur.x,
+            py: cur.y,
+            errPx: Math.hypot(cur.x - tx, cur.y - ty),
+          });
+        }
+        msg.textContent = `Measuring ${t.label}… (${i + 1}/${samplesPerDot})`;
+        if (i < samplesPerDot - 1) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+
+      if (!dotSamples.length) {
+        busy = false;
+        msg.textContent = 'Lost face tracking — look at the dot and click again';
+        return;
+      }
+
+      collected.push({ label: t.label, tx, ty, samples: dotSamples });
+      step += 1;
+      busy = false;
+      if (step < targets.length) {
+        placeTarget();
+      } else {
+        showReport();
       }
     });
 
