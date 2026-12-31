@@ -254,7 +254,9 @@ export class AlgorithmEngine {
     if (gazeData.length < 2) return 0;
     let regressions = 0;
     for (let i = 1; i < gazeData.length; i++) {
-      if (gazeData[i].x < gazeData[i - 1].x - this.SACCADE_THRESHOLD) {
+      const dx = gazeData[i].x - gazeData[i - 1].x;
+      const dy = Math.abs((gazeData[i].y || 0) - (gazeData[i - 1].y || 0));
+      if (dx < -this.SACCADE_THRESHOLD && dy < 40) {
         regressions += 1;
       }
     }

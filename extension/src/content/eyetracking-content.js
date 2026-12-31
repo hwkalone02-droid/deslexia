@@ -754,7 +754,8 @@
           state.lastCalErrorPx = fit.avgErrorPx;
           state.lastTrackerError = '';
           const text = document.getElementById('gaze-context-pill-text');
-          if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px)`;
+          const cvNote = fit.cvErrorPx != null ? ` · CV ±${fit.cvErrorPx}px` : '';
+          if (text) text.textContent = `Calibrated (±${fit.avgErrorPx}px${cvNote})`;
           setTimeout(() => updateStatusPill(calculateReadingMetrics()), 2200);
         } else {
           state.lastTrackerError = (fit && fit.error) || 'Calibration failed';
@@ -1348,7 +1349,7 @@
         if (Number.isFinite(x) && Number.isFinite(y)) {
           const ts = message.timestamp || Date.now();
           state.lastEyePoint = { x, y, timestamp: ts };
-          processGazeData({ x, y }, ts, 'eye');
+          processGazeData({ x, y, kalmanApplied: Boolean(message.kalmanApplied) }, ts, 'eye');
         }
         sendResponse({ ok: true });
         break;
@@ -1507,7 +1508,9 @@
     };
 
     const filterKey = source === 'eye' ? 'eyeKalman' : 'cursorKalman';
-    const smoothed = applyKalmanFilter(gazePoint, filterKey);
+    const smoothed = data && data.kalmanApplied
+      ? gazePoint
+      : applyKalmanFilter(gazePoint, filterKey);
     if (source === 'eye') {
       updateDotElement('g2c-gaze-dot', smoothed.x, smoothed.y, true);
     }
@@ -1518,8 +1521,8 @@
       state.gazeData.shift();
     }
 
-    // Detect fixations
-    detectFixation(smoothed);
+    // Detect fixations on the active source stream only (never mix eye & cursor)
+    detectFixation(smoothed, source);
 
     // Map eye gaze to exact word & sentence on any website
     if (source === 'eye') {
@@ -1527,65 +1530,94 @@
     }
   }
 
-  // Independent Kalman filter helper per stream ('eyeKalman' or 'cursorKalman')
+  // Real 2D constant-velocity Kalman filter [x, y, vx, vy] with covariance & adaptive saccade gate
   function applyKalmanFilter(gazePoint, key = 'eyeKalman') {
-    if (!state[key]) {
+    const ts = gazePoint.timestamp || Date.now();
+    if (!state[key] || !state[key].P) {
       state[key] = {
         x: gazePoint.x,
         y: gazePoint.y,
         vx: 0,
         vy: 0,
+        P00: 10, P02: 0, P22: 50,
+        P11: 10, P13: 0, P33: 50,
+        lastTs: ts,
+        P: true,
       };
       return gazePoint;
     }
 
     const k = state[key];
-    const dt = 1 / 60;
-    const gain = key === 'eyeKalman' ? 0.35 : 0.72;
+    const dt = Math.max(0.008, Math.min(0.25, (ts - k.lastTs) / 1000));
+    k.lastTs = ts;
 
-    const predictedX = k.x + k.vx * dt;
-    const predictedY = k.y + k.vy * dt;
+    const px = k.x + k.vx * dt;
+    const py = k.y + k.vy * dt;
+    const pvx = k.vx * 0.85;
+    const pvy = k.vy * 0.85;
 
-    const innovationX = gazePoint.x - predictedX;
-    const innovationY = gazePoint.y - predictedY;
+    const innovX = gazePoint.x - px;
+    const innovY = gazePoint.y - py;
+    const isSaccade = Math.hypot(innovX, innovY) > 110;
+    const qBase = key === 'eyeKalman' ? 0.15 : 0.8;
+    const rBase = key === 'eyeKalman' ? 16.0 : 4.0;
+    const q = isSaccade ? qBase * 18 : qBase;
+    const r = isSaccade ? rBase * 0.2 : rBase;
 
-    k.x = predictedX + innovationX * gain;
-    k.y = predictedY + innovationY * gain;
-    k.vx = (k.vx + (innovationX * 0.08) / dt) * 0.85;
-    k.vy = (k.vy + (innovationY * 0.08) / dt) * 0.85;
+    const P00 = k.P00 + 2 * dt * k.P02 + dt * dt * k.P22 + q;
+    const P02 = k.P02 + dt * k.P22;
+    const P22 = k.P22 + q * 4;
+    const P11 = k.P11 + 2 * dt * k.P13 + dt * dt * k.P33 + q;
+    const P13 = k.P13 + dt * k.P33;
+    const P33 = k.P33 + q * 4;
 
-    return { x: k.x, y: k.y, timestamp: gazePoint.timestamp };
+    const Sx = P00 + r;
+    const Kx0 = P00 / Sx;
+    const Kx2 = P02 / Sx;
+    const Sy = P11 + r;
+    const Ky1 = P11 / Sy;
+    const Ky3 = P13 / Sy;
+
+    k.x = px + Kx0 * innovX;
+    k.y = py + Ky1 * innovY;
+    k.vx = pvx + Kx2 * innovX;
+    k.vy = pvy + Ky3 * innovY;
+    k.P00 = (1 - Kx0) * P00;
+    k.P02 = (1 - Kx0) * P02;
+    k.P22 = -Kx2 * P02 + P22;
+    k.P11 = (1 - Ky1) * P11;
+    k.P13 = (1 - Ky1) * P13;
+    k.P33 = -Ky3 * P13 + P33;
+
+    return { x: k.x, y: k.y, timestamp: ts };
   }
 
-  // Detect fixation
-  function detectFixation(gazePoint) {
-    const fixationWindow = state.gazeData.slice(-10);
-    
+  // Detect fixation on a single source stream (separates eyeball vs cursor)
+  function detectFixation(gazePoint, source = 'eye') {
+    const fixationWindow = state.gazeData.filter(p => p.source === source).slice(-10);
+
     if (fixationWindow.length < 5) return;
 
-    // Check if gaze is stable (within threshold)
     const lastPoints = fixationWindow.slice(-5);
     const avgX = lastPoints.reduce((sum, p) => sum + p.x, 0) / lastPoints.length;
     const avgY = lastPoints.reduce((sum, p) => sum + p.y, 0) / lastPoints.length;
 
-    const isStable = lastPoints.every(p => 
-      Math.abs(p.x - avgX) < CONFIG.SACCADE_THRESHOLD &&
-      Math.abs(p.y - avgY) < CONFIG.SACCADE_THRESHOLD
+    const isStable = lastPoints.every(p =>
+      Math.hypot(p.x - avgX, p.y - avgY) < CONFIG.SACCADE_THRESHOLD
     );
 
     if (isStable) {
-      // Check fixation duration
       const duration = lastPoints[lastPoints.length - 1].timestamp - lastPoints[0].timestamp;
-      
+
       if (duration >= CONFIG.FIXATION_THRESHOLD) {
         state.fixationHistory.push({
           x: avgX,
           y: avgY,
           duration: duration,
+          source,
           timestamp: Date.now(),
         });
 
-        // Keep last 50 fixations
         if (state.fixationHistory.length > 50) {
           state.fixationHistory.shift();
         }
@@ -1906,10 +1938,13 @@
       ? recentFixations.reduce((sum, f) => sum + f.duration, 0) / recentFixations.length
       : 0;
 
-    // Regression rate (backward saccades)
+    // Regression rate: true backward saccade (> SACCADE_THRESHOLD left) on the SAME line
+    // (ignores micro-jitter and normal line-wraps where y jumps down to the next line)
     let regressionCount = 0;
     for (let i = 1; i < recentFixations.length; i++) {
-      if (recentFixations[i].x < recentFixations[i-1].x) {
+      const dx = recentFixations[i].x - recentFixations[i - 1].x;
+      const dy = Math.abs(recentFixations[i].y - recentFixations[i - 1].y);
+      if (dx < -CONFIG.SACCADE_THRESHOLD && dy < 40) {
         regressionCount++;
       }
     }

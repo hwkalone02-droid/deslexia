@@ -27,7 +27,7 @@
     ? chrome.runtime.getURL('lib/mediapipe/face_landmarker.task')
     : '/lib/mediapipe/face_landmarker.task';
 
-  const STORAGE_KEY = 'g2c:eye-calibration-v2';
+  const STORAGE_KEY = 'g2c:eye-calibration-v3';
 
   // ---- Small linear algebra helpers for Ridge Regression ----
   function solveLinearSystem(A, b) {
@@ -118,6 +118,138 @@
     return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
   }
 
+  function median(arr) {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  // Leave-One-Out Cross-Validation (LOOCV) selects the optimal L2 penalty lambda
+  // so calibration generalizes cleanly to unseen words instead of overfitting dots.
+  function fitRidgeCV(samples, targetKey, lambdas = [0.01, 0.05, 0.12, 0.3, 0.8, 2.0]) {
+    if (samples.length < 6) {
+      return { weights: fitRidge(samples, targetKey, 0.12), lambda: 0.12, cvErrors: null };
+    }
+    let bestLambda = 0.12;
+    let bestMae = Infinity;
+    let bestCvErrors = null;
+    const step = samples.length > 36 ? Math.ceil(samples.length / 36) : 1;
+
+    for (const lam of lambdas) {
+      const errs = [];
+      for (let i = 0; i < samples.length; i += step) {
+        const train = samples.filter((_, idx) => idx !== i);
+        const w = fitRidge(train, targetKey, lam);
+        if (!w) continue;
+        const pred = predictRidge(w, samples[i].features);
+        if (Number.isFinite(pred)) errs.push(Math.abs(pred - samples[i][targetKey]));
+      }
+      if (!errs.length) continue;
+      const mae = mean(errs);
+      if (mae < bestMae) {
+        bestMae = mae;
+        bestLambda = lam;
+        bestCvErrors = errs;
+      }
+    }
+    return {
+      weights: fitRidge(samples, targetKey, bestLambda),
+      lambda: bestLambda,
+      cvErrors: bestCvErrors,
+      cvMae: Number.isFinite(bestMae) ? bestMae : null,
+    };
+  }
+
+  // Real 2D constant-velocity Kalman Filter: state [x, y, vx, vy]
+  // Uses adaptive measurement noise so fixations lock steady while saccades stay snappy.
+  class KalmanFilter2D {
+    constructor(processNoise = 0.08, measurementNoise = 18.0) {
+      this.x = [0, 0, 0, 0];
+      this.P = [
+        [100, 0, 0, 0],
+        [0, 100, 0, 0],
+        [0, 0, 100, 0],
+        [0, 0, 0, 100],
+      ];
+      this.qBase = processNoise;
+      this.rBase = measurementNoise;
+      this.initialized = false;
+      this.lastTs = null;
+    }
+
+    reset() {
+      this.initialized = false;
+      this.lastTs = null;
+    }
+
+    filter(measX, measY, timestampMs = Date.now()) {
+      if (!Number.isFinite(measX) || !Number.isFinite(measY)) return null;
+      if (!this.initialized || this.lastTs === null) {
+        this.x = [measX, measY, 0, 0];
+        this.P = [
+          [10, 0, 0, 0],
+          [0, 10, 0, 0],
+          [0, 0, 50, 0],
+          [0, 0, 0, 50],
+        ];
+        this.initialized = true;
+        this.lastTs = timestampMs;
+        return { x: measX, y: measY };
+      }
+
+      const dt = Math.max(0.008, Math.min(0.25, (timestampMs - this.lastTs) / 1000));
+      this.lastTs = timestampMs;
+
+      // Predict step (constant velocity)
+      const px = this.x[0] + this.x[2] * dt;
+      const py = this.x[1] + this.x[3] * dt;
+      const pvx = this.x[2] * 0.85;
+      const pvy = this.x[3] * 0.85;
+
+      const innovX = measX - px;
+      const innovY = measY - py;
+      const innovDist = Math.hypot(innovX, innovY);
+
+      // Adaptive saccade gate: large eye jump (>110px) reduces smoothing lag immediately
+      const isSaccade = innovDist > 110;
+      const q = isSaccade ? this.qBase * 18 : this.qBase;
+      const r = isSaccade ? this.rBase * 0.2 : this.rBase;
+
+      const P00 = this.P[0][0] + 2 * dt * this.P[0][2] + dt * dt * this.P[2][2] + q;
+      const P02 = this.P[0][2] + dt * this.P[2][2];
+      const P22 = this.P[2][2] + q * 4;
+      const P11 = this.P[1][1] + 2 * dt * this.P[1][3] + dt * dt * this.P[3][3] + q;
+      const P13 = this.P[1][3] + dt * this.P[3][3];
+      const P33 = this.P[3][3] + q * 4;
+
+      // Kalman gains for X and Y axes
+      const Sx = P00 + r;
+      const Kx0 = P00 / Sx;
+      const Kx2 = P02 / Sx;
+
+      const Sy = P11 + r;
+      const Ky1 = P11 / Sy;
+      const Ky3 = P13 / Sy;
+
+      // Update state & covariance
+      this.x = [
+        px + Kx0 * innovX,
+        py + Ky1 * innovY,
+        pvx + Kx2 * innovX,
+        pvy + Ky3 * innovY,
+      ];
+      this.P = [
+        [(1 - Kx0) * P00, 0, (1 - Kx0) * P02, 0],
+        [0, (1 - Ky1) * P11, 0, (1 - Ky1) * P13],
+        [-Kx2 * P00 + P02, 0, -Kx2 * P02 + P22, 0],
+        [0, -Ky3 * P11 + P13, 0, -Ky3 * P13 + P33],
+      ];
+
+      return { x: this.x[0], y: this.x[1] };
+    }
+  }
+
   class EyeTracker {
     constructor() {
       this.faceLandmarker = null;
@@ -144,6 +276,8 @@
       this.targetWidth = null;
       this.targetHeight = null;
       this.lastExtracted = null;
+      this.isBlinking = false;
+      this.kalman = new KalmanFilter2D(0.15, 16.0);
       this.loadSavedCalibration();
     }
 
@@ -406,24 +540,42 @@
 
       const nose = landmarks[1];
 
-      // Rigid skull-referenced iris displacement relative to eye-corner midpoint,
-      // normalized by eye width so eyelid movement does not hide vertical eyeball motion.
-      const lMidX = (lOut.x + lIn.x) / 2;
-      const lMidY = (lOut.y + lIn.y) / 2;
-      const lWidth = Math.max(0.001, Math.hypot(lIn.x - lOut.x, lIn.y - lOut.y));
-      // Negative image delta = user looking to their RIGHT (positive screen X)
-      const lx = -(lIris.x - lMidX) / lWidth;
-      const ly = (lIris.y - lMidY) / lWidth;
+      // Head-roll-invariant iris projection onto each eye's corner-to-corner local axis
+      // so slight head tilts don't leak horizontal eye motion into vertical gaze (and vice versa).
+      const projectEyeIris = (outer, inner, top, bottom, iris) => {
+        const dx = inner.x - outer.x;
+        const dy = inner.y - outer.y;
+        const width = Math.max(0.001, Math.hypot(dx, dy));
+        const ux = dx / width;
+        const uy = dy / width;
+        // Downward normal relative to image coords
+        const nxAxis = -uy;
+        const nyAxis = ux;
+        const midX = (outer.x + inner.x) / 2;
+        const midY = (outer.y + inner.y) / 2;
+        const relX = iris.x - midX;
+        const relY = iris.y - midY;
+        const localX = (relX * ux + relY * uy) / width;
+        const localY = (relX * nxAxis + relY * nyAxis) / width;
+        const ear = Math.hypot(top.x - bottom.x, top.y - bottom.y) / width;
+        return { localX, localY, width, ear };
+      };
 
-      const rMidX = (rOut.x + rIn.x) / 2;
-      const rMidY = (rOut.y + rIn.y) / 2;
-      const rWidth = Math.max(0.001, Math.hypot(rOut.x - rIn.x, rOut.y - rIn.y));
-      const rx = -(rIris.x - rMidX) / rWidth;
-      const ry = (rIris.y - rMidY) / rWidth;
+      const leftEye = projectEyeIris(lOut, lIn, lTop, lBot, lIris);
+      const rightEye = projectEyeIris(rOut, rIn, rTop, rBot, rIris);
 
-      // MediaPipe ML-trained eyeball gaze blendshapes (strongly responsive to pure eye movement!)
+      // Flip X so looking toward user's RIGHT is positive screen X
+      const lx = -leftEye.localX;
+      const ly = leftEye.localY;
+      // Right eye vector runs outer->inner (opposite image direction), so invert sign cleanly
+      const rx = rightEye.localX;
+      const ry = -rightEye.localY;
+      const avgEAR = (leftEye.ear + rightEye.ear) / 2;
+
+      // MediaPipe ML-trained eyeball gaze blendshapes + blink detection
       let blendX = 0;
       let blendY = 0;
+      let blinkScore = 0;
       let hasBlendshapes = false;
       if (blendshapes && Array.isArray(blendshapes.categories)) {
         const bMap = Object.create(null);
@@ -434,15 +586,18 @@
         const lookUp = ((bMap.eyeLookUpLeft || 0) + (bMap.eyeLookUpRight || 0)) / 2;
         blendX = lookRight - lookLeft; // positive = looking right
         blendY = lookDown - lookUp;    // positive = looking down
+        blinkScore = Math.max(bMap.eyeBlinkLeft || 0, bMap.eyeBlinkRight || 0);
         hasBlendshapes = true;
       }
 
+      const isBlinking = hasBlendshapes ? (blinkScore > 0.45 || avgEAR < 0.14) : (avgEAR < 0.16);
       const avgIrisX = (lx + rx) / 2;
       const avgIrisY = (ly + ry) / 2;
       const nx = 0.5 - nose.x; // positive when head turns/shifts right
       const ny = nose.y - 0.5; // positive when head tilts/shifts down
+      const interOcular = Math.hypot(rOut.x - lOut.x, rOut.y - lOut.y);
 
-      // Compact 7-feature model fits cleanly with 9 calibration dots (zero overfitting)
+      // Compact 8-feature model: blendshapes + roll-invariant iris + head pose + depth scale
       const features = [
         1,
         blendX,
@@ -451,6 +606,7 @@
         avgIrisY,
         nx,
         ny,
+        interOcular,
       ];
 
       return {
@@ -459,6 +615,10 @@
         avgIrisY,
         blendX,
         blendY,
+        blinkScore,
+        avgEAR,
+        isBlinking,
+        interOcular,
         hasBlendshapes,
         noseX: nx,
         noseY: ny,
@@ -552,7 +712,19 @@
             const lm = result.faceLandmarks[0];
             const bs = result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0] : null;
             const extracted = this._extractFeatures(lm, bs);
+            this.isBlinking = Boolean(extracted.isBlinking);
             this.lastExtracted = extracted;
+
+            // Skip blink frames so eyelids closing never spike gaze coordinates or pollute calibration
+            if (extracted.isBlinking) {
+              if (this.statusEl) {
+                this.statusEl.textContent = 'Blink skipped — keep eyes open';
+              }
+              this._drawOverlay(lm, extracted);
+              this.rafId = setTimeout(() => this._loop(), 33);
+              return;
+            }
+
             this.lastFeatures = extracted.features;
             if (!this.faceDetected) {
               this.faceDetected = true;
@@ -560,14 +732,30 @@
             if (this.statusEl) {
               const ex = (extracted.hasBlendshapes ? extracted.blendX : extracted.avgIrisX).toFixed(2);
               const ey = (extracted.hasBlendshapes ? extracted.blendY : extracted.avgIrisY).toFixed(2);
-              const tag = this.weightsX ? 'Cal' : 'Raw';
+              const tag = this.weightsX ? 'Cal+K' : 'Raw+K';
               this.statusEl.textContent = `${tag} · Eye (${ex}, ${ey})`;
             }
-            const gaze = this._mapToScreen(extracted);
-            this.lastRawGaze = { ...gaze, timestamp: Date.now() };
+            const rawGaze = this._mapToScreen(extracted);
+            const ts = Date.now();
+            const smoothed = this.kalman.filter(rawGaze.x, rawGaze.y, ts) || rawGaze;
+            const vw = this.targetWidth || window.innerWidth;
+            const vh = this.targetHeight || window.innerHeight;
+            const x = Math.max(0, Math.min(vw, smoothed.x));
+            const y = Math.max(0, Math.min(vh, smoothed.y));
+            this.lastRawGaze = {
+              x,
+              y,
+              nx: x / vw,
+              ny: y / vh,
+              rawX: rawGaze.x,
+              rawY: rawGaze.y,
+              calibrated: rawGaze.calibrated,
+              kalmanApplied: true,
+              timestamp: ts,
+            };
             this._drawOverlay(lm, extracted);
             if (typeof this.gazeListener === 'function') {
-              this.gazeListener(this.lastRawGaze, this.lastRawGaze.timestamp);
+              this.gazeListener(this.lastRawGaze, ts);
             }
           } else {
             if (this.faceDetected) {
@@ -586,7 +774,7 @@
     }
 
     recordCalibrationPoint(screenX, screenY) {
-      if (!this.lastFeatures) return false;
+      if (!this.lastFeatures || this.isBlinking) return false;
       this.samples.push({
         features: [...this.lastFeatures],
         x: Number(screenX),
@@ -599,6 +787,7 @@
       this.samples = [];
       this.weightsX = null;
       this.weightsY = null;
+      if (this.kalman) this.kalman.reset();
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch { /* ignore */ }
@@ -613,25 +802,59 @@
       if (this.samples.length < 5) {
         return { ok: false, error: 'Not enough eye samples collected.' };
       }
-      const wx = fitRidge(this.samples, 'x', 0.12);
-      const wy = fitRidge(this.samples, 'y', 0.12);
+
+      // 1. Initial CV fit to detect and trim accidental blink / look-away outliers
+      const initX = fitRidgeCV(this.samples, 'x');
+      const initY = fitRidgeCV(this.samples, 'y');
+      if (!initX.weights || !initY.weights) {
+        return { ok: false, error: 'Could not solve calibration model.' };
+      }
+
+      let activeSamples = this.samples;
+      let droppedOutliers = 0;
+      if (this.samples.length >= 12) {
+        const initErrs = this.samples.map((s) =>
+          Math.hypot(predictRidge(initX.weights, s.features) - s.x, predictRidge(initY.weights, s.features) - s.y)
+        );
+        const med = median(initErrs);
+        const absDevs = initErrs.map((e) => Math.abs(e - med));
+        const mad = Math.max(8, median(absDevs));
+        const cutoff = Math.max(med + 2.8 * mad, 45);
+        const kept = this.samples.filter((_, i) => initErrs[i] <= cutoff);
+        if (kept.length >= Math.max(8, Math.floor(this.samples.length * 0.65))) {
+          droppedOutliers = this.samples.length - kept.length;
+          activeSamples = kept;
+        }
+      }
+
+      // 2. Final LOOCV-tuned Ridge regression on clean inlier samples
+      const finalX = fitRidgeCV(activeSamples, 'x');
+      const finalY = fitRidgeCV(activeSamples, 'y');
+      const wx = finalX.weights;
+      const wy = finalY.weights;
       if (!wx || !wy) return { ok: false, error: 'Could not solve calibration model.' };
 
       this.weightsX = wx;
       this.weightsY = wy;
+      if (this.kalman) this.kalman.reset();
 
-      // Compute mean pixel error across calibration samples
-      const errors = this.samples.map((s) => {
+      const errors = activeSamples.map((s) => {
         const px = predictRidge(wx, s.features);
         const py = predictRidge(wy, s.features);
         return Math.hypot(px - s.x, py - s.y);
       });
       const avgErrorPx = Math.round(mean(errors));
+      const cvErrorPx = Math.round(Math.hypot(finalX.cvMae || 0, finalY.cvMae || 0)) || avgErrorPx;
 
       const payload = {
         weightsX: wx,
         weightsY: wy,
         avgErrorPx,
+        cvErrorPx,
+        bestLambdaX: finalX.lambda,
+        bestLambdaY: finalY.lambda,
+        inlierCount: activeSamples.length,
+        droppedOutliers,
         sampleCount: this.samples.length,
         savedAt: new Date().toISOString(),
       };
@@ -645,8 +868,17 @@
         }
       } catch { /* ignore */ }
 
-      this._emitStatus('tracking', `Calibrated (±${avgErrorPx}px error)`);
-      return { ok: true, avgErrorPx, sampleCount: this.samples.length };
+      this._emitStatus('tracking', `Calibrated (±${avgErrorPx}px fit · ±${cvErrorPx}px CV)`);
+      return {
+        ok: true,
+        avgErrorPx,
+        cvErrorPx,
+        bestLambdaX: finalX.lambda,
+        bestLambdaY: finalY.lambda,
+        inlierCount: activeSamples.length,
+        droppedOutliers,
+        sampleCount: this.samples.length,
+      };
     }
 
     loadSavedCalibration() {

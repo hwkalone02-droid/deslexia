@@ -153,6 +153,7 @@
         nx,
         ny,
         calibrated: Boolean(data.calibrated),
+        kalmanApplied: Boolean(data.kalmanApplied),
         faceDetected: true,
         timestamp: timestamp || now,
       });
